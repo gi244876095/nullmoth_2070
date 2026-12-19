@@ -5152,8 +5152,8 @@ bool NVRMNVDAFramebuffer::vramProbe3d0(unsigned mode)
             void *k1 = nullptr;
             const bool map1 = fKms->mapMemory(fDev, m, NVKMS_KAPI_MAPPING_TYPE_KERNEL, &k1) && k1 != nullptr;
             const NvU64 p1 = map1 ? fPhysForVa(k1) : 0;
-            FBLOG("probe3d0[vidmem]: map1 %s kva=%p phys=0x%llx (BAR1 0x%llx + 0x%llx)",
-                  map1 ? "ok" : "FAILED", k1, (unsigned long long)p1,
+            FBLOG("probe3d0[vidmem]: map1 %s phys=0x%llx (BAR1 0x%llx + 0x%llx)",
+                  map1 ? "ok" : "FAILED", (unsigned long long)p1,
                   (unsigned long long)fBar1Base, (unsigned long long)fBarLen);
             if (!map1 || !p1) ok = false;
             if (map1) {
@@ -5167,8 +5167,8 @@ bool NVRMNVDAFramebuffer::vramProbe3d0(unsigned mode)
                 void *k2 = nullptr;
                 const bool map2 = fKms->mapMemory(fDev, m, NVKMS_KAPI_MAPPING_TYPE_KERNEL, &k2) && k2 != nullptr;
                 const NvU64 p2 = map2 ? fPhysForVa(k2) : 0;
-                FBLOG("probe3d0[vidmem]: remap same handle %s kva=%p phys=0x%llx (samePhys=%d)",
-                      map2 ? "ok" : "FAILED", k2, (unsigned long long)p2,
+                FBLOG("probe3d0[vidmem]: remap same handle %s phys=0x%llx (samePhys=%d)",
+                      map2 ? "ok" : "FAILED", (unsigned long long)p2,
                       (p2 && p1 && p2 == p1) ? 1 : 0);
                 if (!map2 || !p2) ok = false;
                 if (map2) {
@@ -5206,8 +5206,8 @@ bool NVRMNVDAFramebuffer::vramProbe3d0(unsigned mode)
             void *k = nullptr;
             const bool mapped = fKms->mapMemory(fDev, m, NVKMS_KAPI_MAPPING_TYPE_KERNEL, &k) && k != nullptr;
             const NvU64 p = mapped ? fPhysForVa(k) : 0;
-            FBLOG("probe3d0[sysmem]: map(KERNEL) %s kva=%p phys=0x%llx",
-                  mapped ? "ok" : "FAILED", k, (unsigned long long)p);
+            FBLOG("probe3d0[sysmem]: map(KERNEL) %s phys=0x%llx",
+                  mapped ? "ok" : "FAILED", (unsigned long long)p);
             if (!mapped) ok = false;
             if (mapped) {
                 fKms->unmapMemory(fDev, m, NVKMS_KAPI_MAPPING_TYPE_KERNEL, k);
