@@ -136,7 +136,9 @@ static volatile SInt64 gCntVmAlloc, gCntVmAllocBytes, gCntVmDealloc, gCntVmDeall
 // small table of refused allocations by asker and size. Both are read-only diagnostics for debug.nvaccel_vm_live; they
 // change no allocation behaviour. The registry holds raw pointers only while the object is alive: free() removes the
 // entry under the same lock the snapshot takes, so a snapshot never touches a freed object.
-enum { kNvVmReg = 1024, kNvVmRefKinds = 32 };
+// 4096: a 20-minute desktop already held 692 live NVVidMemory objects (mostly unbacked), so 1024 would fill and hide
+// later grants from the dump; 4096 is 32 KB of pointers and covers several times the measured peak.
+enum { kNvVmReg = 4096, kNvVmRefKinds = 32 };
 static NVVidMemory *volatile gNvVmReg[kNvVmReg];
 static IOSimpleLock *gNvVmRegLock;
 static SInt64 gCntVmGrantSerial;
@@ -1295,7 +1297,9 @@ static NVVidMemory *nvres_vidmem(IOAccelResource2 *r)
 enum { kNvUseDirty = 1, kNvUsePageoff, kNvUseShare, kNvUseDealloc, kNvUseDisplay };
 static inline void nvVmObserve(NVVidMemory *vm, NVResource *res, unsigned why, unsigned surfaceID)
 {
-    if (!vm) return;
+    // Only activity while a backing exists counts: an unbacked VM (share that refused, display-resource mention before
+    // any grant) must not leave metadata/uses that make a later fresh grant look used.
+    if (!vm || (!vm->fRmHandle && !vm->fParkHandle)) return;
     vm->fLastUseAbs = mach_absolute_time();
     vm->fUseCount++;
     if (why == kNvUseDirty) vm->fDirtyCount++;
@@ -1317,6 +1321,9 @@ static void nvVmGranted(NVVidMemory *vm)
     vm->fGrantSerial = (unsigned long long)(OSAddAtomic64(1, &gCntVmGrantSerial) + 1);
     vm->fAllocAbs = vm->fLastUseAbs = now;
     vm->fUseCount = vm->fDirtyCount = vm->fPageoffCount = vm->fShareCount = 0;
+    // The resource description is learned again from the first observation of this backing; stale metadata from an
+    // earlier grant (or an unbacked VM before wire) would otherwise look like both a used and an unused grant at once.
+    vm->fSurfaceID = 0; vm->fResType = 0; vm->fResW = vm->fResH = 0; vm->fPluginWrote = 0;
     vm->fOwnerPid = (unsigned)proc_selfpid();
     char nm[sizeof vm->fOwnerName] = { 0 };
     proc_selfname(nm, (int)sizeof nm);
@@ -1803,7 +1810,7 @@ static int nvaccel_vm_live_sysctl SYSCTL_HANDLER_ARGS
         if (ref) IOFree(ref, kNvVmRefKinds * sizeof *ref);
         return ENOMEM;
     }
-    unsigned n = 0, nref = 0, reg = 0, dropped = 0;
+    unsigned n = 0, printed = 0, nref = 0, reg = 0, dropped = 0;
     unsigned long long bytes = 0;
     IOSimpleLock *l = nvVmRegLock();
     if (l) IOSimpleLockLock(l);
@@ -1812,9 +1819,10 @@ static int nvaccel_vm_live_sysctl SYSCTL_HANDLER_ARGS
         if (!vm) continue;
         const bool active = vm->fRmHandle != nullptr, parked = vm->fParkHandle != nullptr;
         if (!active && !parked) continue;
+        n++;
         bytes += active ? vm->fBytes : vm->fParkBytes;
-        if (n >= snapMax) continue;
-        struct NVVmLiveSnap *s = &snaps[n++];
+        if (printed >= snapMax) continue;
+        struct NVVmLiveSnap *s = &snaps[printed++];
         s->bytes = active ? vm->fBytes : vm->fParkBytes;
         s->cookie = vm->fAllocationCookie;
         s->serial = vm->fGrantSerial;
@@ -1829,8 +1837,8 @@ static int nvaccel_vm_live_sysctl SYSCTL_HANDLER_ARGS
     reg = gNvVmRegLive; dropped = gNvVmRegDropped;
     for (unsigned i = 0; i < kNvVmRefKinds; i++) if (gNvVmRefuse[i].count) ref[nref++] = gNvVmRefuse[i];
     if (l) IOSimpleLockUnlock(l);
-    // biggest holder first; n is small (hundreds) and this runs only when the dump is read
-    for (unsigned i = 1; i < n; i++) {
+    // biggest holder first; printed is small (hundreds) and this runs only when the dump is read
+    for (unsigned i = 1; i < printed; i++) {
         struct NVVmLiveSnap key = snaps[i]; unsigned j = i;
         while (j && snaps[j - 1].bytes < key.bytes) { snaps[j] = snaps[j - 1]; j--; }
         snaps[j] = key;
@@ -1842,11 +1850,11 @@ static int nvaccel_vm_live_sysctl SYSCTL_HANDLER_ARGS
     }
     const uint64_t now = mach_absolute_time();
     size_t h = 0; int w; int err;
-    w = snprintf(buf, cap, "NVRM NVAccel VM grants: live=%u bytes=%llu registered=%u dropped=%u\n"
+    w = snprintf(buf, cap, "NVRM NVAccel VM grants: live=%u printed=%u bytes=%llu registered=%u dropped=%u\n"
                  "# serial state bytes pid name resType w x h surface cookie age_ms idle_ms uses dirty pageoff share scanout pluginWrote\n",
-                 n, bytes, reg, dropped);
+                 n, printed, bytes, reg, dropped);
     if (w > 0) h = (size_t)w < cap ? (size_t)w : cap - 1;
-    for (unsigned i = 0; i < n && h + 320 < cap; i++) {
+    for (unsigned i = 0; i < printed && h + 320 < cap; i++) {
         const struct NVVmLiveSnap *s = &snaps[i];
         long long age = -1, idle = -1;
         uint64_t ns = 0;
@@ -1867,7 +1875,8 @@ static int nvaccel_vm_live_sysctl SYSCTL_HANDLER_ARGS
         w = snprintf(buf + h, cap - h, "%u %s %llu %llu %lld\n", ref[i].pid, ref[i].name[0] ? ref[i].name : "?", ref[i].bytes, ref[i].count, age);
         if (w > 0) h += (size_t)w < cap - h ? (size_t)w : cap - h - 1;
     }
-    if (h + 1 < cap) buf[h++] = 0;
+    if (h >= cap) h = cap - 1;
+    buf[h] = 0;
     err = SYSCTL_OUT(req, buf, h + 1);
     IOFree(snaps, snapMax * sizeof *snaps);
     IOFree(ref, kNvVmRefKinds * sizeof *ref);
