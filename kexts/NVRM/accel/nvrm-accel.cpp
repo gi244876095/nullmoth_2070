@@ -2383,8 +2383,8 @@ static IOReturn nvAccelSurfVram(NVAccel *owner, struct NVRMSurfShareEsc *p, task
     NVResource *res = OSDynamicCast(NVResource, ctx);
     NVVidMemory *vm = res ? nvres_vidmem(res) : nullptr;
     if (cmd == NVRM_ESC_SURF_DIRTY) {
-        nvVmObserve(vm, res, kNvUseDirty, p->surfaceID);
         const bool sameBacking = nvAccelRestoreParkedForDirty(res, vm, p->plane);
+        nvVmObserve(vm, res, kNvUseDirty, p->surfaceID);   // after restore: a restore's allocPhysical resets the counters
         p->status = (sameBacking && cache && res && vm && vm->fRmHandle)
             ? nvAccelSurfDirty(cache, res, p->plane) : NVRM_SS_NO_CACHE;
         if (p->status == 0) gNVSVDirty++; else gNVSVDirtyRefused++;
@@ -2398,8 +2398,10 @@ static IOReturn nvAccelSurfVram(NVAccel *owner, struct NVRMSurfShareEsc *p, task
         ((OSObject *)surf)->release();
         return kIOReturnSuccess;
     }
-    nvVmObserve(vm, res, kNvUseShare, p->surfaceID);
     if (vm && !vm->fRmHandle && !vm->fScanout) _ZN16IOAccelVidMemory4wireEv(vm);
+    // after wire: wiring allocates a new backing and nvVmGranted resets the counters, so counting the share before wire
+    // lost it and made a freshly imported surface look unused
+    nvVmObserve(vm, res, kNvUseShare, p->surfaceID);
     if (!cache || !res) p->status = NVRM_SS_NO_CACHE;
     else if (!vm || !vm->fRmHandle || !vm->fBytes) p->status = NVRM_SS_NO_VRAM;
     else if (p->size > vm->fBytes) p->status = NVRM_SS_TOO_SMALL;
