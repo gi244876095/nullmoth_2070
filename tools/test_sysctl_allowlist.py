@@ -48,7 +48,10 @@ WRITABLE = {"nvrmfb_backlight_restore", "nvaccel_igpu", "nvaccel_iop", "nvaccelf
             "nvrmfb_vram_ce_zero", "nvrmfb_vram_ce_probe",
             # Reviewed for Phase 3B-2 idle backing release (default off): root-only pressure switch (1 = reclaim idle
             # surface backings after a refused VIDMEM grant and retry) and manual trigger for one pass (write 1).
-            "nvaccel_vm_reclaim_backing", "nvaccel_vm_release_idle"}
+            "nvaccel_vm_reclaim_backing", "nvaccel_vm_release_idle",
+            # Reviewed 2026-12-23 for the default-off NVRM 512 B allocation UAF diagnostic: root-only on/off switch;
+            # while 1 it quarantines freed 257..512 B NVRM allocations (never returns them to kalloc) and logs stacks.
+            "nvrm_memdiag"}
 # Read-only diagnostics that print physical addresses or memory: registered only with boot-arg nvrmdiag=1, root only.
 PHYSICAL = {"nvrm_watchpage", "nvrm_physmap", "nvrm_pvsentinel", "nvrm_winwhy", "nvrm_pvchain", "nvrm_winraw"}
 DECL = re.compile(r"SYSCTL_(?:INT|UINT|QUAD|PROC|STRING|OPAQUE|LONG|ULONG)\s*\(\s*_debug\s*,\s*OID_AUTO\s*,\s*(\w+)\s*,(.*?)\)\s*;", re.S)

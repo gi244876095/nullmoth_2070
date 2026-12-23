@@ -111,6 +111,7 @@ extern "C" int nvrm_ddc_transfer(struct NVRMDdcRequest *r);   // nvrm_ddc.cpp
 struct NVRMDpAuxRequest;
 extern "C" int nvrm_dpaux_transfer(struct NVRMDpAuxRequest *r);   // nvrm_ddc.cpp
 extern "C" void nv_xnu_log_init(void);
+extern "C" int nv_xnu_memdiag;
 extern "C" bool nv_xnu_maps_init(void);
 extern "C" void *nvkms_xnu_kapi_table(void);
 extern "C" NvU64 nv_xnu_phys_for_kernel_va(const void *va);
@@ -253,6 +254,12 @@ static bool     gNvPmClosed;
 static thread_t gNvPmOwner;
 static SInt64   gNvPmWaited;
 SYSCTL_QUAD(_debug, OID_AUTO, nvrm_pm_waited, CTLFLAG_RD, &gNvPmWaited, "RM calls that waited for a GPU resume");
+// Root-only, default-off laboratory diagnostic for the kalloc 512 B write-after-free (DEV-0073): while 1, frees of
+// 257..512 B NVRM allocations are quarantined (not returned to kalloc), zeroed and scanned; allocation and free frame
+// addresses are logged if a quarantined block is modified after free, or if it is freed again. Default 0: only the
+// small live size map needed to recognize those frees is kept, and frees behave exactly as before.
+SYSCTL_INT(_debug, OID_AUTO, nvrm_memdiag, CTLFLAG_RW | CTLFLAG_LOCKED, &nv_xnu_memdiag, 0,
+           "NVRM 512 B allocation UAF diagnostic: 1 = quarantine 257..512 B frees and log write-after-free/double-free stacks (default 0)");
 extern "C" int nv_xnu_pm_enter(void)
 {
     if (!gNvPmGate || current_thread() == gNvPmOwner) return 0;
@@ -840,6 +847,7 @@ bool NVRM::startGPU(IOService *provider)
             sysctl_register_oid(&sysctl__debug_nvrm_isr_count); sysctl_register_oid(&sysctl__debug_nvrm_isr_handled);
             sysctl_register_oid(&sysctl__debug_nvrm_evt_posts); sysctl_register_oid(&sysctl__debug_nvrm_evt_waits);
             sysctl_register_oid(&sysctl__debug_nvrm_pm_waited);
+            sysctl_register_oid(&sysctl__debug_nvrm_memdiag);
         }
     }
     UInt8 bus = fPCI->getBusNumber(), dev = fPCI->getDeviceNumber(), fn = fPCI->getFunctionNumber();
