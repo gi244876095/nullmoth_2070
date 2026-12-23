@@ -33,43 +33,35 @@ static inline void nvx_memcpy(void *d, const void *s, size_t n) { __asm__ __vola
 // time for 257..512B allocations; quarantine, zeroing and scanning happen only while the switch is 1.
 #define NV_UAF_BUCKET_LO    257u
 #define NV_UAF_BUCKET_HI    512u
-#define NV_UAF_LIVE_N       16384u   // power of two
-#define NV_UAF_QMAX         4096u    // power of two; 4096 * 512B = 2 MiB held while enabled
-#define NV_UAF_QHASH        8192u    // power of two
-#define NV_UAF_ALLOC_FRAMES 4
+#define NV_UAF_LIVE_BUCKETS 16384u  // 4-way, 65536 slots = 512 KiB; lock-free lookups
+#define NV_UAF_LIVE_WAYS    4u
+#define NV_UAF_QMAX         16384u  // 16384 * 512B = 8 MiB held while enabled
+#define NV_UAF_QHASH        32768u  // power of two
 #define NV_UAF_FREE_FRAMES  12
+#define NV_UAF_SCAN_BUDGET  2
 
-struct nv_uaf_live {
-    uintptr_t ptr;
-    uint64_t  alloc_ra[NV_UAF_ALLOC_FRAMES];
-    uint16_t  size;
-    uint8_t   state;     // 0 empty, 1 live
-    uint8_t   nalloc;
-};
 struct nv_uaf_q {
     uintptr_t ptr;
     uint64_t  seq;
     uint64_t  tick;
-    uint64_t  alloc_ra[NV_UAF_ALLOC_FRAMES];
     uint64_t  free_ra[NV_UAF_FREE_FRAMES];
     uint32_t  size;
     uint32_t  state;     // 1 quarantined, 2 reported/leaked
-    uint8_t   nalloc, nfree, reported, pad;
+    uint8_t   nfree, reported, pad[2];
 };
 struct nv_uaf_event {
     uint32_t  kind;      // 1 write-after-free, 2 double free
     uintptr_t ptr;
     uint64_t  val, seq, tick;
     uint32_t  size, off;
-    uint8_t   nalloc, nfree, nfirstfree, pad;
-    uint64_t  alloc_ra[NV_UAF_ALLOC_FRAMES];
+    uint8_t   nfree, nfirstfree;
     uint64_t  free_ra[NV_UAF_FREE_FRAMES];
     uint64_t  first_free_ra[NV_UAF_FREE_FRAMES];
 };
-static nv_uaf_live  nv_uaf_live_tbl[NV_UAF_LIVE_N];
-static nv_uaf_q     nv_uaf_q_tbl[NV_UAF_QMAX];
-static int32_t      nv_uaf_qhash[NV_UAF_QHASH];
-static uint32_t     nv_uaf_q_head, nv_uaf_q_active, nv_uaf_scan_cursor, nv_uaf_q_seq;
+static uint64_t      nv_uaf_live_tbl[NV_UAF_LIVE_BUCKETS * NV_UAF_LIVE_WAYS];
+static nv_uaf_q      nv_uaf_q_tbl[NV_UAF_QMAX];
+static int32_t       nv_uaf_qhash[NV_UAF_QHASH];
+static uint32_t      nv_uaf_q_head, nv_uaf_q_active, nv_uaf_scan_cursor, nv_uaf_q_seq;
 static IOSimpleLock *nv_uaf_lock;
 int nv_xnu_memdiag = 0;
 
@@ -89,6 +81,49 @@ extern "C" bool nv_xnu_memdiag_init(void)
         IOSimpleLockFree(l);
     }
     return true;
+}
+// Lock-free live size map: key = ((ptr >> 4) & 44-bit kernel tag) << 10 | size. All target pointers are
+// kernel heap addresses with top 16 bits 0xffff and at least 8-byte (512-bucket) alignment. Collisions overwrite
+// one way; a missed lookup only falls back to the original free, never to a wrong quarantine.
+static inline uint64_t nv_uaf_live_key(uintptr_t ptr, uint16_t size)
+{
+    const uint64_t tag = ((uint64_t)ptr >> 4) & 0xFFFFFFFFFFFULL;
+    return (tag << 10) | (uint64_t)(size & 0x3FFu);
+}
+static inline void nv_uaf_live_put(uintptr_t ptr, uint16_t size)
+{
+    if ((ptr >> 48) != 0xffffULL) return;
+    const uint64_t tag = ((uint64_t)ptr >> 4) & 0xFFFFFFFFFFFULL;
+    const uint64_t key = (tag << 10) | (uint64_t)(size & 0x3FFu);
+    const uint32_t h = nv_uaf_hash(ptr);
+    const uint32_t base = (h & (NV_UAF_LIVE_BUCKETS - 1)) * NV_UAF_LIVE_WAYS;
+    uint32_t empty = NV_UAF_LIVE_WAYS;
+    for (uint32_t w = 0; w < NV_UAF_LIVE_WAYS; w++) {
+        const uint64_t cur = __atomic_load_n(&nv_uaf_live_tbl[base + w], __ATOMIC_ACQUIRE);
+        if (cur && (cur >> 10) == tag) {
+            __atomic_store_n(&nv_uaf_live_tbl[base + w], key, __ATOMIC_RELEASE);
+            return;
+        }
+        if (!cur && empty == NV_UAF_LIVE_WAYS) empty = w;
+    }
+    const uint32_t w = empty != NV_UAF_LIVE_WAYS ? empty : ((h >> 16) & (NV_UAF_LIVE_WAYS - 1));
+    __atomic_store_n(&nv_uaf_live_tbl[base + w], key, __ATOMIC_RELEASE);
+}
+static inline bool nv_uaf_live_take(uintptr_t ptr, uint16_t *size)
+{
+    if ((ptr >> 48) != 0xffffULL) return false;
+    const uint64_t tag = ((uint64_t)ptr >> 4) & 0xFFFFFFFFFFFULL;
+    const uint32_t base = (nv_uaf_hash(ptr) & (NV_UAF_LIVE_BUCKETS - 1)) * NV_UAF_LIVE_WAYS;
+    for (uint32_t w = 0; w < NV_UAF_LIVE_WAYS; w++) {
+        const uint64_t cur = __atomic_load_n(&nv_uaf_live_tbl[base + w], __ATOMIC_ACQUIRE);
+        if (!cur || (cur >> 10) != tag) continue;
+        *size = (uint16_t)(cur & 0x3FFu);
+        uint64_t exp = cur;
+        (void)__atomic_compare_exchange_n(&nv_uaf_live_tbl[base + w], &exp, 0, false,
+                                          __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+        return true;
+    }
+    return false;
 }
 static inline bool nv_uaf_fp_ok(uintptr_t a)
 {
@@ -167,54 +202,6 @@ static bool nv_uaf_dirty(const void *p, uint32_t size, uint32_t *off, uint64_t *
     for (uint32_t i = nw * 8; i < size; i++) if (b[i]) { *off = i; *val = b[i]; return true; }
     return false;
 }
-static void nv_uaf_live_put(uintptr_t ptr, uint16_t size, const uint64_t *ra, int nra)
-{
-    uint32_t i = nv_uaf_hash(ptr) & (NV_UAF_LIVE_N - 1);
-    for (uint32_t k = 0; k < NV_UAF_LIVE_N; k++) {
-        nv_uaf_live *e = &nv_uaf_live_tbl[i];
-        if (e->state == 0) {
-            nvx_memset(e, 0, sizeof *e);
-            e->ptr = ptr; e->size = size; e->state = 1;
-            e->nalloc = (uint8_t)(nra > NV_UAF_ALLOC_FRAMES ? NV_UAF_ALLOC_FRAMES : nra);
-            for (int j = 0; j < e->nalloc; j++) e->alloc_ra[j] = ra[j];
-            return;
-        }
-        if (e->ptr == ptr) {
-            e->size = size; e->nalloc = (uint8_t)(nra > NV_UAF_ALLOC_FRAMES ? NV_UAF_ALLOC_FRAMES : nra);
-            for (int j = 0; j < e->nalloc; j++) e->alloc_ra[j] = ra[j];
-            return;
-        }
-        i = (i + 1) & (NV_UAF_LIVE_N - 1);
-    }
-}
-static bool nv_uaf_live_take(uintptr_t ptr, uint16_t *size, uint64_t *ra, uint8_t *nra)
-{
-    uint32_t i = nv_uaf_hash(ptr) & (NV_UAF_LIVE_N - 1);
-    for (uint32_t k = 0; k < NV_UAF_LIVE_N; k++) {
-        nv_uaf_live *e = &nv_uaf_live_tbl[i];
-        if (e->state == 0) return false;
-        if (e->ptr == ptr) {
-            *size = e->size; *nra = e->nalloc;
-            for (int j = 0; j < e->nalloc; j++) ra[j] = e->alloc_ra[j];
-            // Backward-shift deletion keeps every probe chain intact (no tombstones).
-            uint32_t hole = i, j = (i + 1) & (NV_UAF_LIVE_N - 1);
-            for (uint32_t m = 0; m < NV_UAF_LIVE_N; m++) {
-                nv_uaf_live *ej = &nv_uaf_live_tbl[j];
-                if (ej->state == 0) break;
-                const uint32_t home = nv_uaf_hash(ej->ptr) & (NV_UAF_LIVE_N - 1);
-                if (((j - home) & (NV_UAF_LIVE_N - 1)) >= ((j - hole) & (NV_UAF_LIVE_N - 1))) {
-                    nv_uaf_live_tbl[hole] = *ej;
-                    hole = j;
-                }
-                j = (j + 1) & (NV_UAF_LIVE_N - 1);
-            }
-            nv_uaf_live_tbl[hole].ptr = 0; nv_uaf_live_tbl[hole].state = 0; nv_uaf_live_tbl[hole].nalloc = 0;
-            return true;
-        }
-        i = (i + 1) & (NV_UAF_LIVE_N - 1);
-    }
-    return false;
-}
 static void nv_uaf_log_event(const nv_uaf_event *e)
 {
     char nm[32]; nm[0] = 0; proc_selfname(nm, sizeof nm);
@@ -228,12 +215,6 @@ static void nv_uaf_log_event(const nv_uaf_event *e)
                 (unsigned)(e->ptr >> 32), (unsigned)e->ptr, e->size, e->off,
                 (unsigned)(e->val >> 32), (unsigned)e->val,
                 (unsigned long long)e->seq, pid, nm);
-    }
-    if (e->nalloc) {
-        kprintf("NVRM-xnu: UAF-DIAG   alloc:");
-        for (int i = 0; i < e->nalloc; i++)
-            kprintf(" 0x%08x%08x", (unsigned)(e->alloc_ra[i] >> 32), (unsigned)e->alloc_ra[i]);
-        kprintf("\n");
     }
     if (e->kind == 2 && e->nfirstfree) {
         kprintf("NVRM-xnu: UAF-DIAG   first-free:");
@@ -256,8 +237,7 @@ static void nv_uaf_q_report_locked(uint32_t slot, nv_uaf_event *ev)
     (void)nv_uaf_dirty((const void *)e->ptr, e->size, &off, &val);
     ev->kind = 1; ev->ptr = e->ptr; ev->size = e->size; ev->off = off; ev->val = val;
     ev->seq = e->seq; ev->tick = e->tick;
-    ev->nalloc = e->nalloc; ev->nfree = e->nfree; ev->nfirstfree = 0;
-    for (int i = 0; i < e->nalloc; i++) ev->alloc_ra[i] = e->alloc_ra[i];
+    ev->nfree = e->nfree; ev->nfirstfree = 0;
     for (int i = 0; i < e->nfree; i++) ev->free_ra[i] = e->free_ra[i];
     const uintptr_t p = e->ptr;
     nv_uaf_qh_del(p);
@@ -268,14 +248,13 @@ static int nv_uaf_scan_locked(int budget, nv_uaf_event *evs, int maxev)
 {
     int nev = 0;
     if (!nv_uaf_q_active) return 0;
-    for (int k = 0; k < budget; k++) {
+    for (int k = 0; k < budget && nev < maxev; k++) {
         const uint32_t slot = nv_uaf_scan_cursor++ & (NV_UAF_QMAX - 1);
         nv_uaf_q *e = &nv_uaf_q_tbl[slot];
         if (e->state != 1 || e->reported) continue;
         uint32_t off = 0; uint64_t val = 0;
         if (!nv_uaf_dirty((const void *)e->ptr, e->size, &off, &val)) continue;
-        if (nev < maxev) nv_uaf_q_report_locked(slot, &evs[nev++]);
-        else { e->reported = 1; }
+        nv_uaf_q_report_locked(slot, &evs[nev++]);
     }
     return nev;
 }
@@ -292,16 +271,15 @@ NV_STATUS NV_API_CALL os_alloc_mem(void **address, NvU64 size)
     *address = p;
     if (p == NULL) return NV_ERR_NO_MEMORY;
     nvx_memset(p, 0, (size_t)size);
-    if (size >= NV_UAF_BUCKET_LO && size <= NV_UAF_BUCKET_HI &&
-        __atomic_load_n(&nv_uaf_lock, __ATOMIC_ACQUIRE) != NULL) {
-        nv_uaf_event evs[2]; int nev = 0;
-        const int diag = __atomic_load_n(&nv_xnu_memdiag, __ATOMIC_RELAXED) != 0;
-        uint64_t ra[NV_UAF_ALLOC_FRAMES]; int nra = 0;
-        if (diag) nra = nv_uaf_capture(ra, NV_UAF_ALLOC_FRAMES);
-        IOInterruptState is = IOSimpleLockLockDisableInterrupt(nv_uaf_lock);
-        nv_uaf_live_put((uintptr_t)p, (uint16_t)size, ra, nra);
-        nev = nv_uaf_scan_locked(2, evs, 2);
-        IOSimpleLockUnlockEnableInterrupt(nv_uaf_lock, is);
+    if (size >= NV_UAF_BUCKET_LO && size <= NV_UAF_BUCKET_HI)
+        nv_uaf_live_put((uintptr_t)p, (uint16_t)size);
+    if (__atomic_load_n(&nv_xnu_memdiag, __ATOMIC_RELAXED)) {
+        nv_uaf_event evs[NV_UAF_SCAN_BUDGET]; int nev = 0;
+        if (__atomic_load_n(&nv_uaf_lock, __ATOMIC_ACQUIRE)) {
+            IOInterruptState is = IOSimpleLockLockDisableInterrupt(nv_uaf_lock);
+            nev = nv_uaf_scan_locked(NV_UAF_SCAN_BUDGET, evs, NV_UAF_SCAN_BUDGET);
+            IOSimpleLockUnlockEnableInterrupt(nv_uaf_lock, is);
+        }
         for (int i = 0; i < nev; i++) nv_uaf_log_event(&evs[i]);
     }
     return NV_OK;
@@ -309,64 +287,57 @@ NV_STATUS NV_API_CALL os_alloc_mem(void **address, NvU64 size)
 void  NV_API_CALL os_free_mem(void *address)
 { NV_XNU_TRC;
     if (address == NULL) return;
+    uint16_t size = 0;
+    const bool tracked = nv_uaf_live_take((uintptr_t)address, &size);
+    const int diag = __atomic_load_n(&nv_xnu_memdiag, __ATOMIC_RELAXED) != 0;
+    if (!diag) { kern_os_free(address); return; }
     if (__atomic_load_n(&nv_uaf_lock, __ATOMIC_ACQUIRE) == NULL) { kern_os_free(address); return; }
-    nv_uaf_event evs[2]; int nev = 0;
+    nv_uaf_event evs[NV_UAF_SCAN_BUDGET]; int nev = 0;
     void *release = NULL;
     uint64_t quarantined_seq = 0;
     int do_free = 1;
-    const int diag = __atomic_load_n(&nv_xnu_memdiag, __ATOMIC_RELAXED) != 0;
-    uint16_t size = 0; uint64_t alloc_ra[NV_UAF_ALLOC_FRAMES]; uint8_t nalloc = 0;
     IOInterruptState is = IOSimpleLockLockDisableInterrupt(nv_uaf_lock);
-    int double_free = 0;
-    if (diag) {
-        const int32_t qi = nv_uaf_qh_find((uintptr_t)address);
-        if (qi >= 0) {
-            nv_uaf_q *old = &nv_uaf_q_tbl[qi];
-            nv_uaf_event *ev = &evs[nev++];
-            nvx_memset(ev, 0, sizeof *ev);
-            ev->kind = 2; ev->ptr = (uintptr_t)address; ev->size = old->size; ev->seq = old->seq;
-            ev->nalloc = old->nalloc;
-            for (int i = 0; i < old->nalloc; i++) ev->alloc_ra[i] = old->alloc_ra[i];
-            ev->nfirstfree = old->nfree;
-            for (int i = 0; i < old->nfree; i++) ev->first_free_ra[i] = old->free_ra[i];
-            ev->nfree = (uint8_t)nv_uaf_capture(ev->free_ra, NV_UAF_FREE_FRAMES);
-            nv_uaf_qh_del((uintptr_t)address);
-            old->reported = 1; old->state = 2;
-            if (nv_uaf_q_active) nv_uaf_q_active--;
-            double_free = 1; do_free = 0;
-        }
-    }
-    if (!double_free && nv_uaf_live_take((uintptr_t)address, &size, alloc_ra, &nalloc)) {
-        if (diag) {
-            const uint32_t slot = nv_uaf_q_head++ & (NV_UAF_QMAX - 1);
-            nv_uaf_q *e = &nv_uaf_q_tbl[slot];
-            if (e->state == 1) {
-                uint32_t off = 0; uint64_t val = 0;
-                if (nv_uaf_dirty((const void *)e->ptr, e->size, &off, &val)) {
-                    if (nev < 2) nv_uaf_q_report_locked(slot, &evs[nev++]);
-                    else { nv_uaf_qh_del(e->ptr); e->reported = 1; e->state = 2;
-                           if (nv_uaf_q_active) nv_uaf_q_active--; }
-                } else {
-                    nv_uaf_qh_del(e->ptr);
-                    e->state = 0; if (nv_uaf_q_active) nv_uaf_q_active--;
-                    release = (void *)e->ptr;
-                }
+    const int32_t qi = nv_uaf_qh_find((uintptr_t)address);
+    if (qi >= 0) {
+        nv_uaf_q *old = &nv_uaf_q_tbl[qi];
+        nv_uaf_event *ev = &evs[nev++];
+        nvx_memset(ev, 0, sizeof *ev);
+        ev->kind = 2; ev->ptr = (uintptr_t)address; ev->size = old->size; ev->seq = old->seq;
+        ev->nfirstfree = old->nfree;
+        for (int i = 0; i < old->nfree; i++) ev->first_free_ra[i] = old->free_ra[i];
+        ev->nfree = (uint8_t)nv_uaf_capture(ev->free_ra, NV_UAF_FREE_FRAMES);
+        nv_uaf_qh_del((uintptr_t)address);
+        old->reported = 1; old->state = 2;
+        if (nv_uaf_q_active) nv_uaf_q_active--;
+        do_free = 0;
+    } else if (tracked) {
+        const uint32_t slot = nv_uaf_q_head++ & (NV_UAF_QMAX - 1);
+        nv_uaf_q *e = &nv_uaf_q_tbl[slot];
+        if (e->state == 1) {
+            uint32_t off = 0; uint64_t val = 0;
+            if (nv_uaf_dirty((const void *)e->ptr, e->size, &off, &val)) {
+                if (nev < NV_UAF_SCAN_BUDGET) nv_uaf_q_report_locked(slot, &evs[nev++]);
+                else { nv_uaf_qh_del(e->ptr); e->reported = 1; e->state = 2;
+                       if (nv_uaf_q_active) nv_uaf_q_active--; }
+            } else {
+                nv_uaf_qh_del(e->ptr);
+                e->state = 0; if (nv_uaf_q_active) nv_uaf_q_active--;
+                release = (void *)e->ptr;
             }
-            nvx_memset(e, 0, sizeof *e);
-            e->ptr = (uintptr_t)address; e->size = size; e->state = 1;
-            e->seq = ++nv_uaf_q_seq; e->tick = mach_absolute_time();
-            if (e->seq <= 8) quarantined_seq = e->seq;
-            e->nalloc = nalloc;
-            for (int i = 0; i < nalloc; i++) e->alloc_ra[i] = alloc_ra[i];
-            e->nfree = (uint8_t)nv_uaf_capture(e->free_ra, NV_UAF_FREE_FRAMES);
-            nv_uaf_q_active++;
-            nv_uaf_qh_add((uintptr_t)address, slot);
-            uint8_t *p = (uint8_t *)address;
-            for (uint32_t i = 0; i < size; i++) p[i] = 0;
-            do_free = 0;
         }
+        nvx_memset(e, 0, sizeof *e);
+        e->ptr = (uintptr_t)address; e->size = size; e->state = 1;
+        e->seq = ++nv_uaf_q_seq; e->tick = mach_absolute_time();
+        if (e->seq <= 8 || (e->seq & 4095u) == 0) quarantined_seq = e->seq;
+        e->nfree = (uint8_t)nv_uaf_capture(e->free_ra, NV_UAF_FREE_FRAMES);
+        nv_uaf_q_active++;
+        nv_uaf_qh_add((uintptr_t)address, slot);
+        uint8_t *p = (uint8_t *)address;
+        for (uint32_t i = 0; i < size; i++) p[i] = 0;
+        do_free = 0;
     }
-    if (nev < 2) nev += nv_uaf_scan_locked(2, evs + nev, 2 - nev);
+    if (nev < NV_UAF_SCAN_BUDGET)
+        nev += nv_uaf_scan_locked(NV_UAF_SCAN_BUDGET - nev, evs + nev, NV_UAF_SCAN_BUDGET - nev);
     IOSimpleLockUnlockEnableInterrupt(nv_uaf_lock, is);
     for (int i = 0; i < nev; i++) nv_uaf_log_event(&evs[i]);
     if (quarantined_seq)
