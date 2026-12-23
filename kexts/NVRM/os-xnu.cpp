@@ -220,26 +220,31 @@ static void nv_uaf_log_event(const nv_uaf_event *e)
     char nm[32]; nm[0] = 0; proc_selfname(nm, sizeof nm);
     const int pid = proc_selfpid();
     if (e->kind == 2) {
-        kprintf("NVRM-xnu: UAF-DIAG double-free: ptr=0x%llx size=%u first-seq=%llu pid=%d (%s)\n",
-                (unsigned long long)e->ptr, e->size, (unsigned long long)e->seq, pid, nm);
+        kprintf("NVRM-xnu: UAF-DIAG double-free: ptr=0x%08x%08x size=%u first-seq=%llu pid=%d (%s)\n",
+                (unsigned)(e->ptr >> 32), (unsigned)e->ptr, e->size,
+                (unsigned long long)e->seq, pid, nm);
     } else {
-        kprintf("NVRM-xnu: UAF-DIAG write-after-free: ptr=0x%llx size=%u off=%u val=0x%016llx seq=%llu pid=%d (%s)\n",
-                (unsigned long long)e->ptr, e->size, e->off, (unsigned long long)e->val,
+        kprintf("NVRM-xnu: UAF-DIAG write-after-free: ptr=0x%08x%08x size=%u off=%u val=0x%08x%08x seq=%llu pid=%d (%s)\n",
+                (unsigned)(e->ptr >> 32), (unsigned)e->ptr, e->size, e->off,
+                (unsigned)(e->val >> 32), (unsigned)e->val,
                 (unsigned long long)e->seq, pid, nm);
     }
     if (e->nalloc) {
         kprintf("NVRM-xnu: UAF-DIAG   alloc:");
-        for (int i = 0; i < e->nalloc; i++) kprintf(" 0x%llx", (unsigned long long)e->alloc_ra[i]);
+        for (int i = 0; i < e->nalloc; i++)
+            kprintf(" 0x%08x%08x", (unsigned)(e->alloc_ra[i] >> 32), (unsigned)e->alloc_ra[i]);
         kprintf("\n");
     }
     if (e->kind == 2 && e->nfirstfree) {
         kprintf("NVRM-xnu: UAF-DIAG   first-free:");
-        for (int i = 0; i < e->nfirstfree; i++) kprintf(" 0x%llx", (unsigned long long)e->first_free_ra[i]);
+        for (int i = 0; i < e->nfirstfree; i++)
+            kprintf(" 0x%08x%08x", (unsigned)(e->first_free_ra[i] >> 32), (unsigned)e->first_free_ra[i]);
         kprintf("\n");
     }
     if (e->nfree) {
         kprintf("NVRM-xnu: UAF-DIAG   %s:", e->kind == 2 ? "second-free" : "free");
-        for (int i = 0; i < e->nfree; i++) kprintf(" 0x%llx", (unsigned long long)e->free_ra[i]);
+        for (int i = 0; i < e->nfree; i++)
+            kprintf(" 0x%08x%08x", (unsigned)(e->free_ra[i] >> 32), (unsigned)e->free_ra[i]);
         kprintf("\n");
     }
 }
@@ -365,8 +370,9 @@ void  NV_API_CALL os_free_mem(void *address)
     IOSimpleLockUnlockEnableInterrupt(nv_uaf_lock, is);
     for (int i = 0; i < nev; i++) nv_uaf_log_event(&evs[i]);
     if (quarantined_seq)
-        kprintf("NVRM-xnu: UAF-DIAG quarantine #%llu: ptr=0x%llx size=%u\n",
-                (unsigned long long)quarantined_seq, (unsigned long long)(uintptr_t)address, (unsigned)size);
+        kprintf("NVRM-xnu: UAF-DIAG quarantine #%llu: ptr=0x%08x%08x size=%u\n",
+                (unsigned long long)quarantined_seq,
+                (unsigned)((uintptr_t)address >> 32), (unsigned)(uintptr_t)address, (unsigned)size);
     if (release) kern_os_free(release);
     if (do_free) kern_os_free(address);
 }
