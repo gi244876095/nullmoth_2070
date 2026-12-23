@@ -31,12 +31,12 @@ static inline void nvx_memcpy(void *d, const void *s, size_t n) { __asm__ __vola
 // allocator never hands the corrupted block out (and never panics on it), turns the crash into a logged event.
 // The diagnostic is selected by debug.nvrm_memdiag (root-only, default 0). Only the live size map runs all the
 // time for 257..512B allocations; quarantine, zeroing and scanning happen only while the switch is 1.
-#define NV_UAF_BUCKET_LO    257u
+#define NV_UAF_BUCKET_LO    392u   // MEMORY_DESCRIPTOR is 392 B (PMA) plus 8 B per non-contig page
 #define NV_UAF_BUCKET_HI    512u
 #define NV_UAF_LIVE_BUCKETS 16384u  // 4-way, 65536 slots = 512 KiB; lock-free lookups
 #define NV_UAF_LIVE_WAYS    4u
-#define NV_UAF_QMAX         16384u  // 16384 * 512B = 8 MiB held while enabled
-#define NV_UAF_QHASH        32768u  // power of two
+#define NV_UAF_QMAX         32768u  // 32768 * 512B = 16 MiB held while enabled
+#define NV_UAF_QHASH        65536u  // power of two
 #define NV_UAF_FREE_FRAMES  12
 #define NV_UAF_SCAN_BUDGET  2
 
@@ -271,7 +271,7 @@ NV_STATUS NV_API_CALL os_alloc_mem(void **address, NvU64 size)
     *address = p;
     if (p == NULL) return NV_ERR_NO_MEMORY;
     nvx_memset(p, 0, (size_t)size);
-    if (size >= NV_UAF_BUCKET_LO && size <= NV_UAF_BUCKET_HI)
+    if (size >= NV_UAF_BUCKET_LO && size <= NV_UAF_BUCKET_HI && (size & 7) == 0)
         nv_uaf_live_put((uintptr_t)p, (uint16_t)size);
     if (__atomic_load_n(&nv_xnu_memdiag, __ATOMIC_RELAXED)) {
         nv_uaf_event evs[NV_UAF_SCAN_BUDGET]; int nev = 0;
@@ -291,6 +291,11 @@ void  NV_API_CALL os_free_mem(void *address)
     const bool tracked = nv_uaf_live_take((uintptr_t)address, &size);
     const int diag = __atomic_load_n(&nv_xnu_memdiag, __ATOMIC_RELAXED) != 0;
     if (!diag) { kern_os_free(address); return; }
+    int memdesc_like = tracked && size >= NV_UAF_BUCKET_LO && size <= NV_UAF_BUCKET_HI && (size & 7) == 0;
+    if (memdesc_like) {
+        const uintptr_t pma = *(const volatile uintptr_t *)((const char *)address + 176);
+        memdesc_like = (pma >> 48) == 0xffffULL;   // pPmaAllocInfo: VIDMEM PMA MEMORY_DESCRIPTOR only
+    }
     if (__atomic_load_n(&nv_uaf_lock, __ATOMIC_ACQUIRE) == NULL) { kern_os_free(address); return; }
     nv_uaf_event evs[NV_UAF_SCAN_BUDGET]; int nev = 0;
     void *release = NULL;
@@ -310,7 +315,7 @@ void  NV_API_CALL os_free_mem(void *address)
         old->reported = 1; old->state = 2;
         if (nv_uaf_q_active) nv_uaf_q_active--;
         do_free = 0;
-    } else if (tracked) {
+    } else if (tracked && memdesc_like) {
         const uint32_t slot = nv_uaf_q_head++ & (NV_UAF_QMAX - 1);
         nv_uaf_q *e = &nv_uaf_q_tbl[slot];
         if (e->state == 1) {
@@ -328,7 +333,7 @@ void  NV_API_CALL os_free_mem(void *address)
         nvx_memset(e, 0, sizeof *e);
         e->ptr = (uintptr_t)address; e->size = size; e->state = 1;
         e->seq = ++nv_uaf_q_seq; e->tick = mach_absolute_time();
-        if (e->seq <= 8 || (e->seq & 4095u) == 0) quarantined_seq = e->seq;
+        if (e->seq <= 8 || (e->seq & 1023u) == 0) quarantined_seq = e->seq;
         e->nfree = (uint8_t)nv_uaf_capture(e->free_ra, NV_UAF_FREE_FRAMES);
         nv_uaf_q_active++;
         nv_uaf_qh_add((uintptr_t)address, slot);

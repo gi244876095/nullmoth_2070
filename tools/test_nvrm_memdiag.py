@@ -33,8 +33,8 @@ check('NVRM declares debug.nvrm_memdiag as root-only RW (no ANYBODY), registered
 init = osx[osx.index('void nv_xnu_log_init(void)'):osx.index('\n}\n', osx.index('void nv_xnu_log_init(void)'))]
 check('the diagnostic spinlock is initialized with the NVRM xnu log setup (before RM allocations)',
       'nv_xnu_memdiag_init()' in init and 'IOSimpleLockAlloc()' in osx)
-check('the size map covers the kalloc 512 bucket (257..512 B) and never changes wall-clock behaviour',
-      '#define NV_UAF_BUCKET_LO    257u' in osx and '#define NV_UAF_BUCKET_HI    512u' in osx and
+check('the size map covers MEMORY_DESCRIPTOR sizes in the kalloc 512 bucket (392..512 B, 8-byte steps)',
+      '#define NV_UAF_BUCKET_LO    392u' in osx and '#define NV_UAF_BUCKET_HI    512u' in osx and
       'os_free_mem' in osx and 'if (do_free) kern_os_free(address);' in osx)
 free_fn = osx[osx.index('void  NV_API_CALL os_free_mem('):osx.index('\n}\n', osx.index('void  NV_API_CALL os_free_mem('))]
 alloc_fn = osx[osx.index('NV_STATUS NV_API_CALL os_alloc_mem('):osx.index('\n}\n', osx.index('NV_STATUS NV_API_CALL os_alloc_mem('))]
@@ -43,7 +43,8 @@ check('quarantine only happens while debug.nvrm_memdiag is on; default 0 still c
       'if (!diag) { kern_os_free(address); return; }' in free_fn and 'do_free = 0;' in free_fn and
       'if (release) kern_os_free(release);' in free_fn and
       '__atomic_load_n(&nv_xnu_memdiag, __ATOMIC_RELAXED)' in alloc_fn and
-      'if (!diag) { kern_os_free(address); return; }' in free_fn)
+      'if (!diag) { kern_os_free(address); return; }' in free_fn and
+      'pPmaAllocInfo' in osx and 'memdesc_like' in free_fn)
 check('quarantined blocks are zeroed, scanned, and reported with free stacks and double-free detection',
       'for (uint32_t i = 0; i < size; i++) p[i] = 0;' in free_fn and
       'nv_uaf_scan_locked(' in free_fn and
@@ -52,7 +53,7 @@ check('quarantined blocks are zeroed, scanned, and reported with free stacks and
       'nv_uaf_live_take(' in free_fn and 'nv_uaf_live_put(' in alloc_fn)
 check('default 0 keeps the live size map lock-free (4-way atomic keys) and scans only under the diag switch',
       'nv_uaf_live_tbl' in osx and 'NV_UAF_LIVE_WAYS' in osx and '__atomic_load_n(&nv_uaf_live_tbl' in osx and
-      'NV_UAF_QMAX         16384u' in osx)
+      'NV_UAF_QMAX         32768u' in osx)
 check('the address logging survives unified-log redaction by printing two 32-bit halves',
       'ptr=0x%08x%08x size=%u off=%u val=0x%08x%08x' in osx and 'alloc:' not in osx[osx.index('static void nv_uaf_log_event'):osx.index('static void nv_uaf_q_report_locked')])
 
