@@ -2,7 +2,7 @@
 """Default-off NVRM 512 B allocation UAF diagnostic (debug.nvrm_memdiag).
 
 The kalloc.type.var7.512 panic in DEV-0073 reports a block modified after free at the next allocation; the
-diagnostic keeps a size map for 257..512 B allocations, and while debug.nvrm_memdiag=1 quarantines freed blocks
+diagnostic keeps a size map for 392..512 B (MEMORY_DESCRIPTOR) allocations, and while debug.nvrm_memdiag=1 quarantines freed blocks
 (instead of returning them to kalloc), zeroes and scans them, logging the free/alloc frame addresses on a
 write-after-free or double free. Checks the switch is root-only, default 0, allowlisted and registered, and
 that the quarantine only runs while the switch is on (default 0 leaves kern_os_free behaviour intact)."""
@@ -53,7 +53,7 @@ check('quarantined blocks are zeroed, scanned, and reported with free stacks and
       'nv_uaf_live_take(' in free_fn and 'nv_uaf_live_put(' in alloc_fn)
 check('default 0 keeps the live size map lock-free (4-way atomic keys) and scans only under the diag switch',
       'nv_uaf_live_tbl' in osx and 'NV_UAF_LIVE_WAYS' in osx and '__atomic_load_n(&nv_uaf_live_tbl' in osx and
-      'NV_UAF_QMAX         32768u' in osx)
+      'NV_UAF_QMAX         131072u' in osx)
 check('the address logging survives unified-log redaction by printing two 32-bit halves',
       'ptr=0x%08x%08x size=%u off=%u val=0x%08x%08x' in osx and 'alloc:' not in osx[osx.index('static void nv_uaf_log_event'):osx.index('static void nv_uaf_q_report_locked')])
 

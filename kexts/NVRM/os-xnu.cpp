@@ -30,13 +30,13 @@ static inline void nvx_memcpy(void *d, const void *s, size_t n) { __asm__ __vola
 // Observing which allocation was freed and by which stack, and quarantining freed 512B blocks so that the
 // allocator never hands the corrupted block out (and never panics on it), turns the crash into a logged event.
 // The diagnostic is selected by debug.nvrm_memdiag (root-only, default 0). Only the live size map runs all the
-// time for 257..512B allocations; quarantine, zeroing and scanning happen only while the switch is 1.
+// time for 392..512B allocations; quarantine, zeroing and scanning happen only while the switch is 1.
 #define NV_UAF_BUCKET_LO    392u   // MEMORY_DESCRIPTOR is 392 B (PMA) plus 8 B per non-contig page
 #define NV_UAF_BUCKET_HI    512u
 #define NV_UAF_LIVE_BUCKETS 16384u  // 4-way, 65536 slots = 512 KiB; lock-free lookups
 #define NV_UAF_LIVE_WAYS    4u
-#define NV_UAF_QMAX         32768u  // 32768 * 512B = 16 MiB held while enabled
-#define NV_UAF_QHASH        65536u  // power of two
+#define NV_UAF_QMAX         131072u // 131072 * 512B = 64 MiB held while enabled (about 2 min at observed rates)
+#define NV_UAF_QHASH        262144u // power of two
 #define NV_UAF_FREE_FRAMES  12
 #define NV_UAF_SCAN_BUDGET  2
 
