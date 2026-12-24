@@ -3,6 +3,7 @@
 > 中文简介：这是基于 upstream `nullmoth/nvidia-macos-driver` `v3.4.1` 的个人 fork，记录并验证针对
 > **RTX 2070 (TU106, 8 GB, 256 MiB BAR1)** + macOS 26 的 3C/3D 与安全 surface lease 优化。
 > 这是实验性分支，不是官方发布；所有新开关默认关闭，安装前请保留可回滚的旧驱动包。
+> 原创 fork 文档/说明部分附加 MITNC-1.0（`LicenseRef-MITNC-1.0`）；upstream 代码与第三方组件保留原许可证，详见 [Licensing and credits](#licensing-and-credits)。
 
 This is a personal, experimental fork of
 [nullmoth/nvidia-macos-driver](https://github.com/nullmoth/nvidia-macos-driver) based on **v3.4.1**.
@@ -138,7 +139,17 @@ this repository and must pass `SHA256SUMS` verification before installation.
 ## Licensing and credits
 
 This is an unofficial fork of [NullMoth Systems' driver](https://github.com/nullmoth/nvidia-macos-driver).
-Upstream v3.4.1 files carry the PolyForm Noncommercial 1.0.0 license; newer upstream `main` is
-GPL-3.0-only from the next release. See upstream `LICENSE`, `NOTICE` and `docs/` for installation,
-supported cards, licensing and third-party credits. The `620-rm-vblank-fallback.patch` originates from
-upstream PR #804 (Emilelu).
+Upstream code and third-party components remain under their respective upstream licenses: upstream v3.4.1
+files carry the PolyForm Noncommercial 1.0.0 license; newer upstream `main` is GPL-3.0-only from the
+next release; translator is LGPL-3.0-or-later, NVK/Mesa changes are MIT, and other components keep their
+notices. See upstream `LICENSE`, `NOTICE`, `licenses/`, `translator/`, `nvk/` and `vendor/`; nothing in
+this fork relicenses upstream code.
+
+Fork-specific original material that is not derived from upstream (for example this fork's README and
+standalone documentation notes) is additionally released under **MITNC-1.0** (`LICENSE-MITNC-1.0`, SPDX
+`LicenseRef-MITNC-1.0`), the MIT + NO CLAUDE License: MIT-style permissions excluding Anthropic, PBC,
+its affiliates and Claude-branded systems. **MITNC-1.0 is source-available, not OSI open source.** It
+does not replace or override the upstream license for files containing or derived from upstream code;
+where upstream terms apply, they control. See `LICENSE-MITNC-1.0` for the full text.
+
+The `620-rm-vblank-fallback.patch` originates from upstream PR #804 (Emilelu).
