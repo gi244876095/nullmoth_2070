@@ -25,7 +25,8 @@ VRAM objects from kernel BAR1 mappings, and adds an opt-in lifecycle for idle su
 | Branch | Contents |
 |---|---|
 | `main` | Upstream baseline plus this fork README |
-| `dev/bar1-v341-lease-safe` | **Active code branch**: v3.4.1-based 3C/3D work + safe surface-VRAM lease + `IOAccelVidMemoryList` lifetime fix (code commits through `0bc7b1c`) |
+| `dev/bar1-v341-lease-safe` | Installed/validated safe lease branch: v3.4.1-based 3C/3D work + safe surface-VRAM lease + `IOAccelVidMemoryList` lifetime fix (code commits through `0bc7b1c`) |
+| `dev/bar1-v341-lease-p4` | **P4 source-only branch** (not yet installed/validated on hardware): statistics/type audit, per-tick batch/idle_ms/poll tuning, NVRMFB read-only pressure watermarks, pressure-gated plugin lease, opt-in NVAccel auto idle-backing release; tip `a05b246` |
 | `dev/bar1-v341` | Earlier 3C/3D and NVRM diagnostic history (reverted early lease + memdiag diagnostics; not the safe lease tip) |
 
 ## Implemented changes (v3.4.1-based branch)
@@ -76,10 +77,34 @@ VRAM objects from kernel BAR1 mappings, and adds an opt-in lifecycle for idle su
     and leave a dangling entry, crashing `unwireAllVidMemory` at shutdown). `NVVidMemory` now tracks
     `fBackingReleasedWired` and restores such a VM through `allocPhysical()` directly; only a
     family-unwired/parked VM goes through `wire()`.
+- **P4 (source-only on `dev/bar1-v341-lease-p4`, default off; not yet installed)**
+  - **Lease statistics/type audit**: process-local atomic counters for `attempt/ok/skip/fail`,
+    `pageoff/pageoff_fail`, `relbytes`, `retire_leak`, attempt/import texture types and skip/fail
+    reasons; lease=1 logs two `syslog(LOG_NOTICE)` lines (`surfvram lease stats` / `surfvram lease audit`)
+    at startup, every 60 ticks and on lease transitions; lease=0 stays quiet and no pointers are logged.
+  - **Batch/idle/poll controls**: idle candidates are sorted oldest-first and capped per tick
+    (`NVMTL_SURF_VRAM_BATCH`, default 4, clamped 1..64); `NVMTL_SURF_VRAM_IDLE_MS` is validated and
+    clamped 100..3600000 ms (default 4000); skipped/failed candidates wait another idle interval so an
+    ineligible old wrapper cannot starve the batch; polling is 1 s while lease=1 and 5 s while lease=0.
+  - **NVRMFB read-only pressure watermarks**: `debug.nvrmfb_vram_pressure` (0..100, max of live VIDMEM
+    grant bytes / total VRAM and BAR1 budget occupancy), `debug.nvrmfb_vram_live_bytes`,
+    `debug.nvrmfb_vram_total_bytes`, plus root-only writable high/low percentage watermarks
+    (`debug.nvrmfb_vram_pressure_high_pct` default 75, `..._low_pct` default 60). NVAccel also queries the
+    same data through the `nvVramPressure` platform call (`NVRM_VRAM_PRESSURE_ABI_VERSION 1`).
+  - **Pressure-gated lease**: the plugin only drops idle surface imports while pressure is at/above the
+    high watermark, with low-watermark hysteresis; a missing pressure sysctl keeps the pre-P4 fallback.
+  - **Opt-in auto idle-backing release**: `debug.nvaccel_vm_auto_release=0` by default; when enabled with
+    `surface_lease=1`, the periodic utilization timer (5 s throttle) applies the same pressure hysteresis
+    and calls the existing guarded `nvVmReclaimIdleBackings` (RM refs, pending marks, scanout, GPU map,
+    family try-lock, 5 s idle threshold); next use restores through the existing CE page-in path.
+    Counters: `nvaccel_vm_auto_release_passes`, `nvaccel_vm_auto_release_state`.
 
 ## Validated results (RTX 2070 TU106, macOS 26.7.3)
 
-- Host suite: `310 passed / 2 existing zstd dependency failures / 1 skip / 9 not run (322)`.
+- Host suite: `310 passed / 2 existing zstd dependency failures / 1 skip / 9 not run (322)` on the
+  installed safe branch (Python 3.12). On the P4 source branch with Python 3.14.6 and the test
+  zstd-path fix: `313 passed / 0 failed / 1 skip / 9 not run (323)`; plugin and NVRMFB/NVAccel
+  (macOS 15/26) builds 0 warnings. P4 has **not** been installed or validated on hardware yet.
 - NVAccel macOS 15/26 builds: 0 warnings / 0 link warnings (VRAM ABI v4).
 - Long-term `surface_lease=1` observation (~2 h+ typical IINA/browser/window load):
   `refused_budget/rm/frag = 0`, `table_highwater = 0`, `dropped = 0`, no new kernel panic/UAF;
@@ -101,7 +126,12 @@ All experimental behavior is default-off and resets across reboots unless noted.
 
 | Sysctl / mechanism | Default | Meaning |
 |---|---|---|
-| `debug.nvaccel_vm_surface_lease` | `0` | Opt-in idle surface-VRAM import lease. Only use a build from the current safe branch tip; historical 3C12 `65de8e9` before the joint grace and list fixes was unsafe. |
+| `debug.nvaccel_vm_surface_lease` | `0` | Opt-in idle surface-VRAM import lease. On P4 branches, only converts while NVRMFB pressure is at/above the high watermark (low-watermark hysteresis); only use a build from the current safe/P4 branch tip; historical 3C12 `65de8e9` before the joint grace and list fixes was unsafe. |
+| `debug.nvaccel_vm_auto_release` | `0` | P4: with `surface_lease=1`, release idle surface backings when NVRMFB pressure is above the high watermark (5 s poll/throttle, hysteresis, existing guards). |
+| `debug.nvrmfb_vram_pressure` | read-only | P4: 0..100 pressure = max(live VIDMEM grant bytes / total VRAM, BAR1 budget occupancy). |
+| `debug.nvrmfb_vram_live_bytes` / `debug.nvrmfb_vram_total_bytes` | read-only | P4: live VIDMEM grant bytes (mapped + unmapped) and total VRAM from `VRAM,totalsize`. |
+| `debug.nvrmfb_vram_pressure_high_pct` / `..._low_pct` | `75` / `60` | P4 root-only high/low pressure watermarks (percent, clamped by consumers). |
+| `debug.nvaccel_vm_auto_release_passes` / `..._state` | read-only | P4 auto-release high-pressure passes and hysteresis state (0 low / 1 high). |
 | `debug.nvaccel_vm_reclaim_backing` | `0` | Pressure-triggered idle backing release when a new VIDMEM grant is refused. |
 | `debug.nvaccel_vm_release_idle` | root-only write | Manual one-pass idle backing release for controlled testing; read returns the last pass count. |
 | `debug.nvaccel_vm_lazy_bar1` | `0` | Lazy BAR1 unmap/remap and pressure reclaim. |
@@ -111,8 +141,11 @@ All experimental behavior is default-off and resets across reboots unless noted.
 | `debug.nvrm_memdiag` | absent/`0` | Diagnostic-only builds; never leave the early `memdiag=1` diagnostic NVRM installed for daily use. |
 
 `surface_lease=1` alone only drops the plugin's idle family-VRAM import; actual backing release needs
-`debug.nvaccel_vm_reclaim_backing=1` under allocation pressure or a root manual
-`debug.nvaccel_vm_release_idle=1`. `surface_lease` does not persist across reboots.
+`debug.nvaccel_vm_reclaim_backing=1` under allocation pressure, a root manual
+`debug.nvaccel_vm_release_idle=1`, or on P4 branches `debug.nvaccel_vm_auto_release=1` with
+`surface_lease=1`. `surface_lease` does not persist across reboots. Plugin env knobs on P4 branches:
+`NVMTL_SURF_VRAM_BATCH` (default 4, 1..64), `NVMTL_SURF_VRAM_IDLE_MS` (default 4000, clamped
+100..3600000).
 
 This is experimental work on one hardware configuration. Keep a known-good driver backup and a recovery
 path, verify package `SHA256SUMS` before installing, and follow the upstream OpenCore/1401 guidance. Do
@@ -123,8 +156,11 @@ not modify EFI/OpenCore or reset NVRAM as part of driver testing.
 From the source tree:
 
 ```bash
-python3 tools/run_all_tests.py
+/Users/will/.local/bin/python3.14 tools/run_all_tests.py
 ```
+
+The firmware fetch test needs Python 3.14 (`compression.zstd`); the DLSS fetch fixture finds `zstd` in
+`PATH`, `/opt/homebrew/bin`, `/usr/local/bin` or `$HOME/.local/bin`.
 
 Accelerator builds must produce both macOS 15 and 26 variants whenever the VRAM ABI changes:
 
