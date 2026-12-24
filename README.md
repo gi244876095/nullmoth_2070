@@ -1,5 +1,60 @@
 # NullMoth NVIDIA Driver for macOS
 
+> ## Fork note: 256 MiB BAR1 / RTX 20 (Turing) work
+>
+> This is a personal fork of [nullmoth/nvidia-macos-driver](https://github.com/nullmoth/nvidia-macos-driver)
+> based on **v3.4.1**, focused on 256 MiB BAR1 systems (RTX 2070 / TU106 and other Turing cards) running
+> macOS 15/26. Changes are kept generic and opt-in; the upstream README below remains the reference for
+> installation, supported cards and licensing.
+>
+> **Active branch:** `dev/bar1-v341-lease-safe`.
+> It includes the v3.4.1-based 3C/3D work plus:
+>
+> - BAR1-aware scanout reserve and console park retirement (Phase 1/2)
+> - lazy BAR1 unmap/remap for surface grants (3D-lite)
+> - explicit opt-in system-memory fallback for surface grants (3C, **not for daily use**)
+> - initially-unmapped VIDMEM grants (`NVRM_VRAM_REQ_DEFER_MAP`) and copy-engine zeroing (3C8/3C9)
+> - 16384-slot allocation/registry tables with hash lookup and watermarks (3C10)
+> - idle surface backing release, RM reference checks and CE page-in (3C11)
+> - opt-in plugin surface-VRAM import lease with deferred joint image/buffer retirement (3C12 safe)
+> - `IOAccelVidMemoryList` lifetime fix: restore an idle-released, still-wired VM through `allocPhysical`
+>   instead of re-calling `IOAccelVidMemory::wire`/`addMemory` (fixes shutdown `unwireAllVidMemory` UAF)
+> - Turing RM vblank fallback from upstream PR #804 (`620-rm-vblank-fallback.patch`)
+>
+> **Branch layout**
+>
+> | Branch | Purpose |
+> |---|---|
+> | `main` | Upstream baseline plus this fork note |
+> | `dev/bar1-v341-lease-safe` | Active 256 MiB BAR1 / safe surface lease branch |
+> | `dev/bar1-v341` | Earlier 3C/3D and NVRM diagnostic history (not the safe lease tip) |
+>
+> **Experimental switches and safety**
+>
+> All new behavior is default-off and reset across reboots. The main knobs are:
+>
+> - `debug.nvaccel_vm_surface_lease` (default `0`): opt-in idle surface VRAM import lease. Only use a
+>   build from the current `dev/bar1-v341-lease-safe` tip; the historical 3C12 lease before the joint
+>   grace and `IOAccelVidMemoryList` fixes was unsafe.
+> - `debug.nvaccel_vm_reclaim_backing` (default `0`): pressure-triggered idle backing release on a
+>   refused VIDMEM grant; `debug.nvaccel_vm_release_idle` is the root-only manual test trigger.
+> - `debug.nvrmfb_vram_ce_zero` (default `0`), `debug.nvaccel_vm_lazy_bar1` (default `0`) and
+>   `debug.nvaccel_vm_sysmem_fallback` (default `0`; `1`/`2` are test modes and should not be left on).
+>
+> This is experimental work, not an official release. Keep a known-good driver backup and a recovery
+> path before testing; verify package `SHA256SUMS` before installation. Do not modify EFI/OpenCore or
+> reset NVRAM as part of driver testing.
+>
+> **Tests**
+>
+> ```bash
+> python3 tools/run_all_tests.py
+> ```
+>
+> The host suite covers the BAR1 budget, VRAM classes/holes, deferred mapping, CE zero, allocation
+> tables, idle backing release/page-in, lease retirement and negative controls. Hardware validation
+> and custom packages are maintained outside this source tree; only source changes belong in commits.
+
 A Metal driver for NVIDIA GeForce cards on macOS 15 Sequoia (Intel Macs and OpenCore PCs). It is open source; the
 kernel extensions, the Metal plugin and the shader translator are in this repository. The 1401 app that installs it
 (Mac and Windows) is its own project: [1401](https://github.com/nullmoth/1401).
