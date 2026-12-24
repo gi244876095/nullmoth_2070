@@ -25,7 +25,8 @@ VRAM objects from kernel BAR1 mappings, and adds an opt-in lifecycle for idle su
 | Branch | Contents |
 |---|---|
 | `main` | Upstream baseline plus this fork README |
-| `dev/bar1-v341-lease-safe` | **Active code branch**: v3.4.1-based 3C/3D work + safe surface-VRAM lease + `IOAccelVidMemoryList` lifetime fix (code commits through `0bc7b1c`) |
+| `dev/bar1-v341-lease-safe` | Installed/validated safe lease branch: v3.4.1-based 3C/3D work + safe surface-VRAM lease + `IOAccelVidMemoryList` lifetime fix (code commits through `0bc7b1c`) |
+| `dev/bar1-v341-lease-p4` | P4 source-only branch (not installed/validated on hardware yet): statistics/type audit, per-tick batch/idle_ms/poll tuning, NVRMFB pressure watermarks, pressure-gated lease, opt-in auto idle-backing release; details in that branch's README |
 | `dev/bar1-v341` | Earlier 3C/3D and NVRM diagnostic history (reverted early lease + memdiag diagnostics; not the safe lease tip) |
 
 ## Implemented changes (v3.4.1-based branch)
