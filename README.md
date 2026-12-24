@@ -1,194 +1,144 @@
-# NullMoth NVIDIA Driver for macOS
+# NullMoth NVIDIA Driver — RTX 2070 (TU106) / 256 MiB BAR1 fork
 
-A Metal driver for NVIDIA GeForce cards on macOS 15 Sequoia (Intel Macs and OpenCore PCs). It is open source; the
-kernel extensions, the Metal plugin and the shader translator are in this repository. The 1401 app that installs it
-(Mac and Windows) is its own project: [1401](https://github.com/nullmoth/1401).
+> 中文简介：这是基于 upstream `nullmoth/nvidia-macos-driver` `v3.4.1` 的个人 fork，记录并验证针对
+> **RTX 2070 (TU106, 8 GB, 256 MiB BAR1)** + macOS 26 的 3C/3D 与安全 surface lease 优化。
+> 这是实验性分支，不是官方发布；所有新开关默认关闭，安装前请保留可回滚的旧驱动包。
 
-Supported cards are Turing and newer: GTX 16, RTX 20, 30, 40 and 50, TITAN RTX, Quadro RTX and the T-series. Most
-testing is done on an RTX 5060, so other cards may have problems that haven't been found yet. See
-[card support](docs/CARD-SUPPORT.md) for what has been reported working.
+This is a personal, experimental fork of
+[nullmoth/nvidia-macos-driver](https://github.com/nullmoth/nvidia-macos-driver) based on **v3.4.1**.
+It records and validates the 256 MiB BAR1 work done on an **RTX 2070 (TU106, 8 GB, 256 MiB BAR1)**
+system running **macOS 26.7.3**: MacPro7,1, i5-13600K, single 1920×1080@60 display.
+The upstream project remains the reference for installation, OpenCore/1401 setup, supported cards and
+licensing: [upstream README](https://github.com/nullmoth/nvidia-macos-driver/blob/main/README.md).
 
-- Changes: [CHANGELOG.md](CHANGELOG.md), downloads on the [releases page](https://github.com/nullmoth/nvidia-macos-driver/releases)
-- Problems: [troubleshooting](docs/TROUBLESHOOTING.md), then Send logs from the 1401 app
-- Installing macOS from Windows: [1401](https://github.com/nullmoth/1401)
-- How it works: [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md)
-- Contributing: [CONTRIBUTING.md](CONTRIBUTING.md)
+## Why this fork exists
 
-If your PC doesn't boot macOS with OpenCore yet, set that up first with the
-[OpenCore Install Guide](https://dortania.github.io/OpenCore-Install-Guide/), then install the driver.
+On a 256 MiB BAR1 card, long-running desktop use accumulated many WindowServer/surface VRAM mappings.
+The original 4K scanout reserve left a 218,169,344 B surface budget (`display 33,488,896 B`); after
+hours of use, IINA 16 MiB surface requests failed with `mapMemory(KERNEL) failed` / `BAR1 full` /
+`FRAGMENTED`, and video playback could corrupt. The work below reduces the BAR1 footprint, decouples
+VRAM objects from kernel BAR1 mappings, and adds an opt-in lifecycle for idle surface VRAM imports.
 
-Support the work: https://buymeacoffee.com/nullmoth
+## Branches
 
-| | |
+| Branch | Contents |
 |---|---|
-| macOS | 15.5 Sequoia or later (tested 15.7.x and 15.8.1), or 26 Tahoe, x86_64 |
-| GPUs | NVIDIA Turing and later; developed on an RTX 5060 |
-| Metal | Metal 3: argument buffers tier 2, ray tracing, mesh shaders, MPS, MetalFX path |
-| Also | OpenGL (through Apple's GL-on-Metal), OpenCL, Core Image, Core ML |
+| `main` | Upstream baseline plus this fork README |
+| `dev/bar1-v341-lease-safe` | **Active code branch**: v3.4.1-based 3C/3D work + safe surface-VRAM lease + `IOAccelVidMemoryList` lifetime fix (code commits through `0bc7b1c`) |
+| `dev/bar1-v341` | Earlier 3C/3D and NVRM diagnostic history (reverted early lease + memdiag diagnostics; not the safe lease tip) |
 
-## How it works
+## Implemented changes (v3.4.1-based branch)
 
-```
-Metal app ─► NVMTLDriver.bundle ─► translator (Apple AIR → SPIR-V) ─► NVK (Mesa Vulkan + NAK compiler) ─► kexts ─► GPU
-```
+- **Phase 1/2 — display budget and console park**
+  - Small single-head BAR1 scanout reserve follows the actual mode instead of the 4K floor:
+    `display_bytes 33,488,896 → 8,585,216 B`, surface budget `218,169,344 → 243,073,024 B`.
+  - Console-only parked BAR1 blocks are retired after modeset (`parked_bytes → 0`).
+- **3D-lite — lazy BAR1 map/unmap**
+  - Surface grants keep their RM handle/cookie/VRAM object while the kernel BAR1 mapping is removed
+    for idle surfaces and restored on demand (`nvUnmapVram` / `nvMapVram`, ABI v3).
+  - Manual idle reclaim and pressure reclaim validated with exact mapped/unmapped accounting; this
+    alone did not remove 16 MiB BAR1 fragmentation.
+- **3C — explicit sysmem fallback (opt-in only)**
+  - ABI v4 separates request/response flags and adds explicit `ALLOW_SYSMEM` fallback for non-scanout
+    surfaces. Forced sysmem initially corrupted shared surfaces; the fix refuses `surfvram` sharing of
+    sysmem grants so the plugin uses a private image + copies. `sysmem_fallback` remains **0 by default**;
+    modes `1`/`2` are test modes and must not be left enabled for daily use.
+- **3C4-vblank — Turing RM vblank fallback (upstream PR #804)**
+  - Ported `620-rm-vblank-fallback.patch` (`6549f01`): Turing `nvEvoC5` has no RG-semaphore vblank HAL,
+    so NVKMS registers an RM-level vblank callback. On the RTX 2070 this changed the fallback from a
+    software timer to the real panel vblank and improved IINA/window frame pacing.
+- **3C5/3C6 — pending-gate reclaim**
+  - Removed the `nvSVPend` eligibility gate for lazy BAR1 reclaim while preserving idle/scanout/pinned/
+    type/surface-id guards; manual reclaim released 36 grants/96,468,992 B and pressure reclaim released
+    11 grants/90,177,536 B in short validation.
+- **3C7/3C8/3C9/3C10 — capacity, initial-unmapped grants and CE zeroing**
+  - 16384-slot allocation and NVVidMemory registry tables with hash lookup, occupancy/peak/highwater
+    counters and insert/drop diagnostics.
+  - `NVRM_VRAM_REQ_DEFER_MAP` returns initially-unmapped VIDMEM grants (`mapped_bytes = 0`), removing
+    the BAR1 budget/refusal problem at the source; CPU/display paths remap on demand.
+  - Copy-engine zeroing (`debug.nvrmfb_vram_ce_zero`) zeros deferred grants without a temporary kernel
+    BAR1 mapping; default off, validated with a CE probe and short test.
+- **3C11/3C12 safe — idle backing release, CE page-in and plugin surface-VRAM lease**
+  - NVAccel can release an idle surface backing after checking RM `DupCount == 1` / `RefCount == 1`,
+    non-scanout/type/idle/pending/GPU-map guards, and restore it on next import by copying the
+    authoritative IOSurface pages into new VRAM through the copy engine (`nvaccel_vm_released`,
+    `released_bytes`, `pagein`, `pagein_bytes`, `pagein_fail`).
+  - Plugin-side lease (`debug.nvaccel_vm_surface_lease`, default off): idle surface-VRAM wrappers drop
+    their family-VRAM import and switch to a private image; the placed alias and imported buffer are
+    retired together through one deferred grace node under a single horizon (image destroyed before
+    buffer), bindless descriptors are rewritten before retirement, and image attributes/refs/views are
+    preserved. Eligibility excludes views, swizzles, MSAA, depth-like/unsupported types, sysmem,
+    private images, scanout and busy/pending surfaces.
+  - **`IOAccelVidMemoryList` lifetime fix (`0bc7b1c`)**: idle reclaim releases the backing while Apple's
+    `IOAccelVidMemory` is still wired/listed. The page-in path must not call `IOAccelVidMemory::wire`
+    again (it would call `vidmem_wired` → `IOAccelVidMemoryList::addMemory` on an already-linked node
+    and leave a dangling entry, crashing `unwireAllVidMemory` at shutdown). `NVVidMemory` now tracks
+    `fBackingReleasedWired` and restores such a VM through `allocPhysical()` directly; only a
+    family-unwired/parked VM goes through `wire()`.
 
-| Component | Path on disk | Source |
+## Validated results (RTX 2070 TU106, macOS 26.7.3)
+
+- Host suite: `310 passed / 2 existing zstd dependency failures / 1 skip / 9 not run (322)`.
+- NVAccel macOS 15/26 builds: 0 warnings / 0 link warnings (VRAM ABI v4).
+- Long-term `surface_lease=1` observation (~2 h+ typical IINA/browser/window load):
+  `refused_budget/rm/frag = 0`, `table_highwater = 0`, `dropped = 0`, no new kernel panic/UAF;
+  `surface_gpu_timeouts` and max wait did not increase; `flip_latch_timeouts/late = 0`.
+- Controlled release on the normal fixed package:
+  - released **429 idle surface backings / 745,537,536 B (~711 MiB)**, `release_fail = 0`
+    (`skipped_refs = 130`, `skipped_pending = 50`).
+  - `live 629 → 200`, `bytes 1,121,976,320 → 376,438,784 B` — exact accounting;
+    `registered 636 → 634` (released identities stay as `fNeedsPagein` until resources are freed).
+  - page-in **2 / 49,152 B / fail = 0** through CE; critical `UAF-DIAG write-after-free/double-free/panic`
+    query empty.
+  - reboot with 429 released / 634 registered: `bootguard.log` good, no new `Kernel-*.panic`, no hang.
+- Controlled release of 429 backings and the subsequent clean reboot verify the
+  `IOAccelVidMemoryList` shutdown fix in practice.
+
+## Switches and safety
+
+All experimental behavior is default-off and resets across reboots unless noted.
+
+| Sysctl / mechanism | Default | Meaning |
 |---|---|---|
-| Metal driver plugin | `/Library/GPUBundles/NVMTLDriver.bundle` | `plugin/` |
-| Shader translator | inside the plugin (`libnvmtl_translate.dylib`) | `translator/` (LGPL-3.0, based on metal2vulkan) |
-| Vulkan back end (NVK) | `/Library/GPUBundles/nvmtl/` | `nvk/nvk-macos.patch` and the chain in `build/build_nvk.sh` on Mesa `90a959eb` (26.3.0-rc3) |
-| Kernel extensions | `/Library/Extensions/NVRM, NVAccel, NVRMFB, NVRMAGDC` | `kexts/` |
-| GPU firmware (GSP) | `/Library/NullMoth/nvfw/nvidia/620.70.06` | NVIDIA, unmodified; fetched from NVIDIA's driver package at install (`package/fw_fetch.sh`) |
+| `debug.nvaccel_vm_surface_lease` | `0` | Opt-in idle surface-VRAM import lease. Only use a build from the current safe branch tip; historical 3C12 `65de8e9` before the joint grace and list fixes was unsafe. |
+| `debug.nvaccel_vm_reclaim_backing` | `0` | Pressure-triggered idle backing release when a new VIDMEM grant is refused. |
+| `debug.nvaccel_vm_release_idle` | root-only write | Manual one-pass idle backing release for controlled testing; read returns the last pass count. |
+| `debug.nvaccel_vm_lazy_bar1` | `0` | Lazy BAR1 unmap/remap and pressure reclaim. |
+| `debug.nvrmfb_vram_ce_zero` | `0` | CE zeroing for deferred (initially-unmapped) VIDMEM grants. |
+| `debug.nvaccel_vm_sysmem_fallback` | `0` | Explicit sysmem fallback; `1`/`2` are testing modes, not for daily use. |
+| `debug.nvrmfb_flip_latch` | `1` | Flip latch wait mode (default behavior). |
+| `debug.nvrm_memdiag` | absent/`0` | Diagnostic-only builds; never leave the early `memdiag=1` diagnostic NVRM installed for daily use. |
 
-The kernel side runs NVIDIA's own open GPU kernel modules (r610) under macOS. NVRMFB is the display framebuffer,
-NVAccel the accelerator WindowServer composites through, NVRMAGDC the display-policy shim.
+`surface_lease=1` alone only drops the plugin's idle family-VRAM import; actual backing release needs
+`debug.nvaccel_vm_reclaim_backing=1` under allocation pressure or a root manual
+`debug.nvaccel_vm_release_idle=1`. `surface_lease` does not persist across reboots.
 
-## Install — by hand
+This is experimental work on one hardware configuration. Keep a known-good driver backup and a recovery
+path, verify package `SHA256SUMS` before installing, and follow the upstream OpenCore/1401 guidance. Do
+not modify EFI/OpenCore or reset NVRAM as part of driver testing.
 
-Use the 1401 Mac app below unless you manage your OpenCore config yourself. `install.sh` installs the driver files but
-does not change OpenCore, and the driver does not start until OpenCore has these settings:
+## Build and tests
 
-- `boot-args` include `nvfb=1 nvaccel=1 nvfbheads=4 -nvkmsnosmooth amfi_get_out_of_my_way=0x1 amfi=0x80
-  ipc_control_port_options=0`, and not `nv_disable=1` or `-wegnoegpu` (both hide the NVIDIA card)
-- `csr-active-config` includes the bits `0x0A43`
-- `Misc > Security > SecureBootModel` is `Disabled`
-- `Lilu.kext` and `AMFIPass.kext` are in `Kernel > Add` and enabled
-
-Download `nullmoth-nvidia-<version>.tar.gz` from **Releases**, then:
+From the source tree:
 
 ```bash
-tar -xzf nullmoth-nvidia-*.tar.gz && cd pkgroot
-shasum -a 256 -c SHA256SUMS
-sudo ./install.sh
-sudo shutdown -r now
+python3 tools/run_all_tests.py
 ```
 
-Every file must say OK in the check. `install.sh` copies the files and rebuilds the Auxiliary Kernel Collection; the
-restart is required, because logging out does not load the driver. (Paste the lines without anything after them: the
-Terminal on macOS does not treat `#` as a comment, so a pasted comment becomes part of the command.)
-
-macOS asks you to **allow the extensions** in System Settings → Privacy & Security the first time. Allow, then reboot again.
-
-## 1401 Mac app (recommended)
-
-Download the latest `1401-Mac-<version>.dmg` from **Releases**, open it, and run **1401** (the driver package is inside the disk
-image, so nothing else to download). Follow its steps. A supported setup must use a verified or explicitly selected OpenCore partition. The app finds the OpenCore that started your Mac (in `EFI/OC` or `EFI/BOOT`, on an
-EFI or FAT32 partition), shows every change before making it, backs the config up, installs the driver, and adds
-**1401: Remove NVIDIA driver** to the OpenCore boot picker. Choosing that entry removes the driver at the next start and
-puts the Mac back exactly as it was before the install, OpenCore config included, then restarts by itself. The app also
-maps your USB ports and, if the driver ever crashes the Mac, offers to make a crash report you can upload yourself
-(it never sends anything on its own).
-
-If something goes wrong, open 1401 > Crash report > Send logs to NullMoth. It uploads what 1401 did, the driver's
-state, crash reports and OpenCore's startup log, with names, serial numbers and addresses removed, and gives you a
-report ID to put in your issue or in Discord.
-
-Keep the USB stick or disk that OpenCore started from plugged in while the app runs, and for every restart after:
-that is the config the app changes. The app never copies OpenCore to your internal disk. The first start with the
-driver pauses for up to a minute at "PCI configuration end" while the GPU comes up.
-
-## Wiring into an existing OpenCore setup
-
-The kexts install into `/Library/Extensions` and load from the Auxiliary Kernel Collection — **do not** also inject
-them from `EFI/OC/Kexts`. OpenCore only needs to set SIP and boot-args.
-
-**`NVRAM → Add → 7C436110-AB2A-4BBB-A880-FE41995C9F82`**
-
-| Key | Value | Why |
-|---|---|---|
-| `csr-active-config` | `<430A0000>` (Data) | the tested value: unsigned kexts, plus what root patches need |
-| `boot-args` | `nvfb=1 nvaccel=1 nvfbheads=4 -nvkmsnosmooth amfi_get_out_of_my_way=0x1 amfi=0x80 ipc_control_port_options=0` | framebuffer + accelerator, 4 display heads; the AMFI args let WindowServer load the driver bundle |
-
-Optional boot arguments, for troubleshooting:
-
-| boot-arg | Effect |
-|---|---|
-| `-nvrmnoflip` | keeps the composited frame on the copy path: NVRM never turns on zero-copy scan-out (`debug.nvaccel_iop_flip`), so the display reads a finished copy instead of the surface the GPU may still be drawing. Try it first when the desktop flashes or tears while the cursor moves. |
-| `-nvrmnogo` | the driver idles until `nvrmctl go <pass>` instead of starting the GPU itself. |
-| `-nvrmnobootscreen` | do not snapshot the boot screen. |
-| `-nvrmnopm` | turns off system sleep support: NVRM stays out of the power tree, as before it had one. A Mac that sleeps then comes back without the GPU. See [docs/SLEEP-WAKE.md](docs/SLEEP-WAKE.md). |
-
-Add every key you set to `NVRAM → Delete` as well, so the values are rewritten each boot.
-
-| Setting | Value | Why |
-|---|---|---|
-| `UEFI → Quirks → ResizeGpuBars` | keep the existing value | Forced resizing can stop firmware before the picker; `-1` preserves firmware sizing |
-| `Booter → Quirks → ResizeAppleGpuBars` | keep the existing value | Large firmware BARs can stop PCI configuration; `0` is the installer-safe small-BAR setting |
-| `Kernel → Block` | `com.apple.iokit.IONDRVSupport`, Strategy `Exclude` | otherwise the firmware framebuffer takes display index 0 from NVRMFB |
-| `Misc → Security → SecureBootModel` | `Disabled` | Apple Secure Boot refuses kexts Apple did not sign |
-
-The macOS **installer** uses `ResizeAppleGpuBars` `0`, `ResizeGpuBars` `-1`, and IONDRVSupport
-not excluded: it runs on the firmware framebuffer. The Mac app keeps your existing BAR settings when it installs or
-updates the driver, and the driver sets up the BAR itself after macOS starts, so don't copy BAR values from someone
-else's board.
-
-Also required:
-- **BIOS:** Above 4G Decoding ON (the card maps memory above 4 GB), CSM OFF.
-- **SMBIOS:** a Mac model that runs macOS 15 with a discrete GPU (tested: `iMacPro1,1`, which 1401 uses).
-- **Remove** any `nv_disable=1`, WhateverGreen NVIDIA patches, or `agdpmod=pikera` for this card.
-- **With WhateverGreen installed** (for an Intel or AMD GPU), add `gfxrst=4` to boot-args. Without it, WhateverGreen's
-  boot screen copy can read freed memory when the NVIDIA display opens, and the Mac panics.
-- **No `DeviceProperties`** are needed for the NVIDIA card.
-
-Verify after the reboot:
+Accelerator builds must produce both macOS 15 and 26 variants whenever the VRAM ABI changes:
 
 ```bash
-kmutil showloaded --list-only | grep nullmoth
-system_profiler SPDisplaysDataType | head -20
-```
-
-The first shows 4 lines; the second shows your GeForce with Metal: supported.
-
-## Dual boot
-
-Nothing in the driver touches other disks. OpenCore's picker boots Windows (`ScanPolicy` 0 or including NTFS) and Linux
-(`OpenLinuxBoot.efi` in `UEFI → Drivers`, `LauncherOption = Full`) alongside macOS.
-
-## Local AI (llama.cpp on the GPU)
-
-The driver bundles **[Hackintosh-cuda](https://github.com/GeekAudio/Hackintosh-cuda) by [GeekAudio](https://github.com/GeekAudio)**, which runs
-llama.cpp's CUDA backend on NVIDIA GPUs under macOS through NVK. The installer stages it in `/Library/NullMoth/ai`
-(`NULLMOTH_AI=0` skips it). After the restart that loads the driver, run `/Library/NullMoth/ai/ai_install.sh` as
-yourself; it installs for your account and runs a short GPU test.
-
-On an RTX 5060 with Qwen3-8B (Q4_K_M), generation runs at about 75 tokens/s, about 140 tokens/s with a speculative
-drafter (`llama-infer-fast`), and over 400 tokens/s when editing code. `get-models.sh` downloads Qwen3-8B and its
-drafter with checksums, or any GGUF from Hugging Face with `--hf <repo> <file>`. Hackintosh-cuda is GeekAudio's work
-under the PolyForm Noncommercial License 1.0.0; NullMoth contributed the RTX 5060 speed work in this version.
-
-## Uninstall
-
-```bash
-sudo ./uninstall.sh && sudo shutdown -r now
-```
-
-## Build from source
-
-Requires Xcode 16, Rust (stable), Meson/Ninja, and NVIDIA's `open-gpu-kernel-modules` at tag `620.70.06`.
-
-```bash
-build/build_xlate.sh
-RELEASE=1 build/build_plugin.sh
-build/build263.sh
-build/accel_build.sh <src> <out>
 build/accel_build_all.sh kexts/NVRM <out>
 ```
 
-In order: the translator (`libnvmtl_translate.dylib`); the plugin (`NVMTLDriver.bundle`; `RELEASE=1` strips every
-diagnostic); NVK (`build/build_nvk.sh`: the patch chain on Mesa `90a959eb`, 26.3.0-rc3); the kexts; and NVAccel for macOS 15 and 26
-(`NM_TAHOE=1`), written to `<out>/15` and `<out>/26`.
+`NVRM_VRAM_ABI_VERSION` is currently v4; NVRMFB and both NVAccel builds must come from the same tree.
+The plugin build uses the Vulkan-Headers/plugin toolchain; custom installer packages are built outside
+this repository and must pass `SHA256SUMS` verification before installation.
 
-Rebuild both accelerators whenever `nvrm_vram_abi.h` or `nvrm_gpuva_abi.h` changes: an accelerator built against an
-older ABI loads, but NVRMFB refuses all its VRAM requests and the desktop stays black.
+## Licensing and credits
 
-## License
-
-Free of charge, source code included. Nobody may sell it or use it to make money.
-
-- `plugin/`, `kexts/`, `build/`, `package/`: PolyForm Noncommercial 1.0.0 (see `LICENSE`), © NullMoth Systems.
-  Personal, research, educational and non-profit use is allowed; any commercial use is not.
-- `translator/`: LGPL-3.0-or-later (see `translator/LICENSE`): it is based on metal2vulkan, whose licence carries over.
-- `nvk/`: changes to Mesa (MIT).
-- GSP firmware: NVIDIA's redistributable firmware licence.
-
-See `NOTICE` for third-party credits.
+This is an unofficial fork of [NullMoth Systems' driver](https://github.com/nullmoth/nvidia-macos-driver).
+Upstream v3.4.1 files carry the PolyForm Noncommercial 1.0.0 license; newer upstream `main` is
+GPL-3.0-only from the next release. See upstream `LICENSE`, `NOTICE` and `docs/` for installation,
+supported cards, licensing and third-party credits. The `620-rm-vblank-fallback.patch` originates from
+upstream PR #804 (Emilelu).
