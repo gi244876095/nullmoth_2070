@@ -26,7 +26,7 @@ VRAM objects from kernel BAR1 mappings, and adds an opt-in lifecycle for idle su
 |---|---|
 | `main` | Upstream baseline plus this fork README |
 | `dev/bar1-v341-lease-safe` | Installed/validated safe lease branch: v3.4.1-based 3C/3D work + safe surface-VRAM lease + `IOAccelVidMemoryList` lifetime fix (code commits through `0bc7b1c`) |
-| `dev/bar1-v341-lease-p4` | **P4 source-only branch** (not yet installed/validated on hardware): statistics/type audit, per-tick batch/idle_ms/poll tuning, NVRMFB read-only pressure watermarks, pressure-gated plugin lease, opt-in NVAccel auto idle-backing release; tip `a05b246` |
+| `dev/bar1-v341-lease-p4` | **P4 source-only branch** (candidate package built, not yet installed/validated on hardware): statistics/type audit, per-tick batch/idle_ms/poll tuning, NVRMFB read-only pressure watermarks, pressure-gated plugin lease, opt-in NVAccel auto idle-backing release |
 | `dev/bar1-v341` | Earlier 3C/3D and NVRM diagnostic history (reverted early lease + memdiag diagnostics; not the safe lease tip) |
 
 ## Implemented changes (v3.4.1-based branch)
@@ -98,6 +98,19 @@ VRAM objects from kernel BAR1 mappings, and adds an opt-in lifecycle for idle su
     and calls the existing guarded `nvVmReclaimIdleBackings` (RM refs, pending marks, scanout, GPU map,
     family try-lock, 5 s idle threshold); next use restores through the existing CE page-in path.
     Counters: `nvaccel_vm_auto_release_passes`, `nvaccel_vm_auto_release_state`.
+
+## P4 candidate package (built, not installed)
+
+- Local package: `build/pkgroot-phase3c12-lease-p4` (92 files verified by `SHA256SUMS` + `sums_complete.sh` + `check_package.sh`; official 3.4.1 Info.plist/CodeResources preserved; VERSION `3.4.1`).
+- Key binaries:
+  - NVRM `e85cd7a59c194d3392f0a257883c4b1c3098a4619f88e5810c907d0357e9196d` (17,397,200 B; same as safe2, signed bundle)
+  - NVRMFB `7dcb0bb823ddcddf33347fcb015f824856adc023780734169b57347a23d9b3b7` (1,216,808 B)
+  - NVAccel macOS 15 / Extensions: `ff8ed9efd78956f4044887c86a62fda35a4210b8c5d63f4cf3e16d4462bf6005` (351,232 B)
+  - NVAccel macOS 26: `c1eed9a088ff38b9cf238acf6502a6d4d08fb4719992e876a7e88325fad95844` (353,760 B)
+  - NVMTLDriver signed release: `f5f322cfcdd8466c823c814b61d6cdf33b10019454fd0d256dbbeac5db223ae5` (2,453,440 B; unsigned build `79da13dd…fef8d`)
+- USB recovery tarball: `/Volumes/1401/NullMothRollback/custom-builds/pkgroot-phase3c12-lease-p4.tar.gz`
+  (189,889,491 B, SHA256 `61b937d5b11ae181bc17a5ac49db4c3427d260937b9db1a7bc98d2ec53228f20`, 164 entries, 2 symlinks).
+- **Not installed**: the running system remains `pkgroot-phase3c12-lease-safe2` with `surface_lease=1`. All P4 switches (`debug.nvaccel_vm_auto_release`, pressure watermarks default 75/60) remain default-off/inactive until explicitly enabled; the P4 plugin also pressure-gates `surface_lease=1`.
 
 ## Validated results (RTX 2070 TU106, macOS 26.7.3)
 
