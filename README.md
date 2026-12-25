@@ -171,6 +171,27 @@ VRAM objects from kernel BAR1 mappings, and adds an opt-in lifecycle for idle su
 - Controlled release of 429 backings and the subsequent clean reboot verify the
   `IOAccelVidMemoryList` shutdown fix in practice.
 
+## P2 surface range guard for issue #815 (plugin-only, crash mitigation)
+
+- **Issue #815 analysis**: the reporter's NVMTLDriver UUID (`59d8d123-8c36-3fcb-bb9d-9538a4c8ba51`) is the official 3.4.1
+  plugin already in `build/official-341`. All six crash reports (`Safari-2026-12-18-132349` … `2026-12-25-135044`)
+  fault at `nvmtl_vk_image_read+0x2d9` (`_platform_memmove` write) called from `nvmtlSurfaceOutDirtied:`, with
+  `rdx=720` (180×BGRA row) and `rbx=180` rows; the destination pointer lies in a `PROT_NONE` Guard VM region
+  (`vmRegionInfo`), not the IOSurface's mapped pages. Several crashes coincide with Safari LinkPresentation/Vision
+  (`Espresso::MetalLowmemEngine`) tearing down NVMTL textures on another thread; `IOSurfaceLock` and the logical
+  `nvmtlSurfaceCopyable` allocation check both passed.
+- **Fix**: `nvmtl_range_access` walks `mach_vm_region_recurse` over the destination/source range and requires
+  `VM_PROT_READ` (plus `VM_PROT_WRITE` for readback); `nvmtl_iosurface_range_access` validates base within the
+  IOSurface allocation, stride/last-row geometry, the full plane tail handed to host-page import, and the mapped
+  protections. `nvmtlSurfaceIn` (read) and `nvmtlSurfaceOutDirtied:` (write) call it before host-page import or
+  CPU copy; an unmapped destination now skips the publication with a rate-limited
+  `G13 surface-in/out: ... not a mapped readable/writable range` log instead of SIGSEGV in Safari.
+- **Test/build**: `tools/test_surface_range_guard.py` compiles the production helper block against mmap/PROT_NONE
+  guard layouts and checks both call sites/negative controls. Host suite Python 3.14.6:
+  **314 passed / 0 failed / 1 skipped / 9 not run (324)**; plugin release build 0 warnings, minos 15.0.
+  Updated `test_surface_publication.py` fixture (mach_vm header, shared-mode alias image dimensions).
+- **Status**: source only, not packaged or installed yet.
+
 ## Switches and safety
 
 All experimental behavior is default-off and resets across reboots unless noted.
