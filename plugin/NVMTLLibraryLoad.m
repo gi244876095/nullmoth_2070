@@ -571,6 +571,25 @@ static NSString *nvmtl_air_text_made(NSString *s) {
     if (s.length >= 4096) objc_setAssociatedObject(s, NVMTL_AIRTEXT_KEY, @YES, OBJC_ASSOCIATION_RETAIN);
     return s;
 }
+// NVMTL_AIR_HASH_REUSE=1 (P3, default off): linker/lowerer return fresh AIR bytes. Copy them into a marked immutable
+// text just like decoded AIR, so repeated dispatches reuse the retained digest/flags and function analyses instead of
+// rehashing the whole linked module. Kept off by default for single-variable A/B on this fork.
+static int nvmtl_air_reuse_on(void)
+{
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("NVMTL_AIR_HASH_REUSE");
+        on = e && e[0] == '1';
+        if (on) nvlog("air: linked/lowered AIR marked immutable (NVMTL_AIR_HASH_REUSE=1)");
+    }
+    return on;
+}
+static NSString *nvmtl_air_text_from_bytes(const void *bytes, NSUInteger length)
+{
+    if (!bytes) return nil;
+    NSString *s = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
+    return (s && nvmtl_air_reuse_on()) ? nvmtl_air_text_made(s) : s;
+}
 // newFunctionWithName scanned the whole module twice on every call for these two markers (megabytes of text, each
 // time a VideoToolbox transfer made its function). The answer is kept on the text once.
 static const void *NVMTL_AIRFLAGS_KEY = &NVMTL_AIRFLAGS_KEY;
@@ -2662,7 +2681,7 @@ NSString *nvmtl_tile_rewrite(NSString *ll, uint32_t tw, uint32_t th, uint32_t sa
     if (!nvmtl_xlate_ready() || !xlate_tile_rewrite) { if (err) *err = @"this translator cannot rewrite tile functions"; return nil; }
     uint8_t *out = NULL; size_t len = 0; char e[512] = {0};
     if (xlate_tile_rewrite(ll.UTF8String, tw, th, samples, &out, &len, e, sizeof e)) { if (err) *err = @(e); return nil; }
-    NSString *text = [[NSString alloc] initWithBytes:out length:len encoding:NSUTF8StringEncoding]; xlate_free(out, len);
+    NSString *text = nvmtl_air_text_from_bytes(out, len); xlate_free(out, len);
     return text;
 }
 // a8: Metal A8Unorm colour attachments (bit per location); the variant writes the output's alpha into the R8 lane.
@@ -2954,7 +2973,7 @@ static NVMTLFunction *nvmtl_link_dylibs(NVMTLFunction *fn, NSArray *dylibs, NSEr
         if (err) *err = nvmtl_b41_err([NSString stringWithFormat:@"dylib: \"%@\" needs %@ - %s; searched%@", fn->_fname, want, e[0] ? e : "link failed", from.length ? from : @" nothing (no preloadedLibraries, no compile-time libraries, no DYNL)"]);
         return nil;
     }
-    NSString *linked = [[NSString alloc] initWithBytes:out length:(len && out[len-1] == 0) ? len - 1 : len encoding:NSUTF8StringEncoding];
+    NSString *linked = nvmtl_air_text_from_bytes(out, (len && out[len-1] == 0) ? len - 1 : len);
     xlate_free(out, len);
     if (!linked) { if (err) *err = nvmtl_b41_err(@"dylib: linked AIR is not UTF-8"); return nil; }
     nvlog("dylib: \"%s\" extern(s) %s resolved from %zu module(s):%s (%lu -> %lu B AIR)", fn->_fname.UTF8String, want.UTF8String, n,
@@ -3233,7 +3252,7 @@ id<MTLFunction> nvmtl_link_stage(id<MTLFunction> kIn, MTLLinkedFunctions *lfIn, 
         if (err) *err = nvmtl_link_err(why);
         return nil;
     }
-    NSString *linked = [[NSString alloc] initWithBytes:out length:(len && out[len-1] == 0) ? len - 1 : len encoding:NSUTF8StringEncoding];
+    NSString *linked = nvmtl_air_text_from_bytes(out, (len && out[len-1] == 0) ? len - 1 : len);
     xlate_free(out, len);
     if (!linked) { if (err) *err = nvmtl_link_err(@"linked AIR is not UTF-8"); return nil; }
     NSString *dumpDir = nvmtl_link_dump_dir();
@@ -3644,7 +3663,7 @@ static NSData *nvmtl_mesh_translate_fc(NSString *ll, NSString *stage, NSDictiona
 
 static NSString *nvmtl_mesh_text(uint8_t *p, size_t n) {
     if (!p) return nil;
-    NSString *s = [[NSString alloc] initWithBytes:p length:(n && p[n-1] == 0) ? n - 1 : n encoding:NSUTF8StringEncoding];
+    NSString *s = nvmtl_air_text_from_bytes(p, (n && p[n-1] == 0) ? n - 1 : n);
     xlate_free(p, n);
     return s;
 }

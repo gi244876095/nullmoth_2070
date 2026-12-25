@@ -171,6 +171,36 @@ VRAM objects from kernel BAR1 mappings, and adds an opt-in lifecycle for idle su
 - Controlled release of 429 backings and the subsequent clean reboot verify the
   `IOAccelVidMemoryList` shutdown fix in practice.
 
+## P3 Metal / WindowServer plugin performance (default-off ports)
+
+Ports of the first-batch plugin performance items from the HighDelay/skyone-code Turing fork
+(`560a483`, `87f5cd9`, `d78d09d`), all plugin-only and independently switchable; **default off** in this fork
+until A/B validation on this machine.
+
+- **AIR hash reuse (`560a483`, `NVMTL_AIR_HASH_REUSE=1`)**: linker/lowerer output is copied into an immutable
+  `NSString` marked through `nvmtl_air_text_made`, the same contract as decoded AIR. Repeated dispatches of
+  linked/specialized compute functions reuse the retained AIR digest/flags and function analyses instead of
+  rehashing the whole linked module. Default off returns the previous unmarked string. Upstream fork reported
+  linked-dispatch probe CPU 55 ms → 1.1 ms per 1000 dispatches (with their metadata cache) and clean Geekbench
+  Metal 59,616 → 73,075 on RTX 2060 SUPER; this fork keeps it opt-in for local A/B.
+- **WindowServer small-image pool (`87f5cd9`) + pool race fix**: `NVMTL_IMAGE_POOL` remains opt-in (default
+  off here; `=1`/`all` for every process, `=ws`/`=windowserver` for NVIDIA WindowServer only). Optimal colour
+  images ≤ `NVMTL_POOL_MAX` (4 MiB) share 32 MiB VRAM blocks; external, linear, placed, large and dedicated
+  images keep their paths. The upstream pool race fix is included for all pool users: a fresh block is cleared
+  privately before publication, the pool is re-checked after the clear (discarding redundant blocks), and a
+  failed clear destroys the block and falls back. Upstream reported texture-creation CPU −46% in isolation but
+  mixed desktop measurements; value here is mostly the race fix and reduced RM allocation churn in WindowServer.
+- **Convolution diagnostic skip (`d78d09d`, `NVMTL_NVCONV_DIAG_SKIP=1`)**: a rejected `ndArrayConvolution2D`
+  layer still runs MPS on every dispatch; with the switch on, release-path diagnostic reason formatting,
+  `NSString` allocation and seen-set locking are skipped in the three inline rejection paths and `NVC_SKIP`,
+  while `nvmtl_nvconv_try` still returns 0 so MPS runs unchanged. Default off retains the old diagnostics.
+- **Deferred from P3**: `d04dd86` (Metal metadata/binding cache, 586 lines, second batch), `2338e47`
+  (NVRMFB small-BAR encoder reservation, separate budget architecture vs 3C8) and the fork's OBS/encoder
+  items remain for later evaluation after this first batch's A/B.
+- **Tests/build**: `tools/test_air_hash_reuse.py`, `tools/test_image_pool.py` (two-thread race/failure/type and
+  policy models), `tools/test_nvconv_diag_skip.py`; host **316 passed / 0 failed / 1 skipped / 9 not run (326)**;
+  plugin release build 0 warnings, minos 15.0, unsigned SHA256 `2e2c5065…00ea3` (2,421,080 B).
+
 ## Switches and safety
 
 All experimental behavior is default-off and resets across reboots unless noted.
@@ -189,6 +219,9 @@ All experimental behavior is default-off and resets across reboots unless noted.
 | `debug.nvrmfb_vram_ce_zero` | `0` | CE zeroing for deferred (initially-unmapped) VIDMEM grants. |
 | `debug.nvaccel_vm_sysmem_fallback` | `0` | Explicit sysmem fallback; `1`/`2` are testing modes, not for daily use. |
 | `debug.nvrmfb_flip_latch` | `1` | Flip latch wait mode (default behavior). |
+| `NVMTL_AIR_HASH_REUSE` (env) | off | P3 `560a483`: `=1` marks linked/lowered AIR immutable so repeated dispatches reuse its hash/analysis. |
+| `NVMTL_IMAGE_POOL` (env) | off | P3 `87f5cd9`: `=1`/`all` enables small optimal-image pooling in every process; `=ws`/`windowserver` only in NVIDIA WindowServer. |
+| `NVMTL_NVCONV_DIAG_SKIP` (env) | off | P3 `d78d09d`: `=1` skips rejected-convolution diagnostic formatting/locking; MPS fallback and return value unchanged. |
 | `debug.nvrm_memdiag` | absent/`0` | Diagnostic-only builds; never leave the early `memdiag=1` diagnostic NVRM installed for daily use. |
 
 `surface_lease=1` alone only drops the plugin's idle family-VRAM import; actual backing release needs
