@@ -1930,7 +1930,9 @@ static void nvmtl_surface_remark_later(NVMTLTexture *r, uint32_t seed) {
     @synchronized (r) {
         if (__atomic_load_n(&r->_vramRevoked, __ATOMIC_ACQUIRE) && !__atomic_load_n(&r->_vramOn, __ATOMIC_ACQUIRE)
             && r->_surf && !r->_parent && !r->_viewParent && !r->_hasSwz && !r->_tbView && !r->_ownView && !r->_swzView && !r->_sampledDepthView
-            && !__atomic_load_n(&r->_nviews, __ATOMIC_ACQUIRE) && r->_i.img && !r->_i.placed) {
+            // P3 image pool: a pooled private image is placed inside a pool block (placed=1, pool!=NULL); it is still
+            // a private image and must be eligible for next-use family-VRAM re-import like an individually allocated one.
+            && !__atomic_load_n(&r->_nviews, __ATOMIC_ACQUIRE) && r->_i.img && (!r->_i.placed || r->_i.pool)) {
             @synchronized (nvmtl_surface_sync(r)) {
                 extern int nvmtl_pixfmt_public(MTLPixelFormat f, uint32_t *vk, uint32_t *bpp, int *a8);
                 uint32_t vkf = 0, bpp = 0; int a8 = 0;

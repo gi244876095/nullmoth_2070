@@ -190,6 +190,10 @@ until A/B validation on this machine.
   privately before publication, the pool is re-checked after the clear (discarding redundant blocks), and a
   failed clear destroys the block and falls back. Upstream reported texture-creation CPU −46% in isolation but
   mixed desktop measurements; value here is mostly the race fix and reduced RM allocation churn in WindowServer.
+  **P4 compatibility**: a pooled private image has `placed = 1` and `pool != NULL`; `nvmtlReimportSurfaceVramIfNeeded`
+  now accepts `(!r->_i.placed || r->_i.pool)` so enabling `NVMTL_IMAGE_POOL` together with P4
+  `surface_lease=1` still re-imports family VRAM on next use instead of stranding revoked wrappers on private
+  copies. Pooled images are still placed and therefore excluded from individual residency `reback`/purge paths.
 - **Convolution diagnostic skip (`d78d09d`, `NVMTL_NVCONV_DIAG_SKIP=1`)**: a rejected `ndArrayConvolution2D`
   layer still runs MPS on every dispatch; with the switch on, release-path diagnostic reason formatting,
   `NSString` allocation and seen-set locking are skipped in the three inline rejection paths and `NVC_SKIP`,
@@ -199,7 +203,7 @@ until A/B validation on this machine.
   items remain for later evaluation after this first batch's A/B.
 - **Tests/build**: `tools/test_air_hash_reuse.py`, `tools/test_image_pool.py` (two-thread race/failure/type and
   policy models), `tools/test_nvconv_diag_skip.py`; host **316 passed / 0 failed / 1 skipped / 9 not run (326)**;
-  plugin release build 0 warnings, minos 15.0, unsigned SHA256 `2e2c5065…00ea3` (2,421,080 B).
+  plugin release build 0 warnings, minos 15.0, unsigned SHA256 `d94214cd…39e65` (2,421,080 B).
 
 ## Switches and safety
 

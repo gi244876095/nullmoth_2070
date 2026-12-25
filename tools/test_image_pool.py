@@ -15,6 +15,7 @@ import tempfile
 
 root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).resolve().parents[1])
 source = (root / 'plugin/nvmtl_vk.c').read_text()
+objects = (root / 'plugin/NVMTLObjects.m').read_text()
 fails = 0
 
 
@@ -46,6 +47,8 @@ check('pool_take_vram clears a fresh block before publishing it and re-checks th
       'nvmtl_vk_heap_zero(&fresh->heap, what)' in source and
       'pthread_mutex_lock(&g_pool_lock);\n    for (blk = *pool_head(vram); blk; blk = blk->next)' in source and
       'if (fresh) { nvmtl_vk_heap_destroy(&fresh->heap); free(fresh->fr); free(fresh); }' in source)
+check('P4 next-use re-import accepts a pooled private image (placed=1 inside a pool block)',
+      'r->_i.img && (!r->_i.placed || r->_i.pool))' in objects)
 
 HARNESS = r'''
 #include <pthread.h>
