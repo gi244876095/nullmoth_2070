@@ -26,7 +26,7 @@ VRAM objects from kernel BAR1 mappings, and adds an opt-in lifecycle for idle su
 |---|---|
 | `main` | Upstream baseline plus this fork README |
 | `dev/bar1-v341-lease-safe` | Installed/validated safe lease branch: v3.4.1-based 3C/3D work + safe surface-VRAM lease + `IOAccelVidMemoryList` lifetime fix (code commits through `0bc7b1c`) |
-| `dev/bar1-v341-lease-p4` | **P4 branch** (initial `p4` package installed and baseline-verified; short test exposed and fixed `_i.vfl` `skip=type` bug in `5f59bdf`; `p4b` package built, not yet installed/validated on hardware): statistics/type audit, per-tick batch/idle_ms/poll tuning, NVRMFB read-only pressure watermarks, pressure-gated plugin lease, opt-in NVAccel auto idle-backing release |
+| `dev/bar1-v341-lease-p4` | **P4 branch** (final `p4c` package installed and validated on hardware; default-off, opt-in): statistics/type audit, per-tick batch/idle_ms/poll tuning, NVRMFB read-only pressure watermarks, pressure-gated plugin lease with next-use family-VRAM re-import, opt-in NVAccel auto idle-backing release |
 | `dev/bar1-v341` | Earlier 3C/3D and NVRM diagnostic history (reverted early lease + memdiag diagnostics; not the safe lease tip) |
 
 ## Implemented changes (v3.4.1-based branch)
@@ -77,7 +77,7 @@ VRAM objects from kernel BAR1 mappings, and adds an opt-in lifecycle for idle su
     and leave a dangling entry, crashing `unwireAllVidMemory` at shutdown). `NVVidMemory` now tracks
     `fBackingReleasedWired` and restores such a VM through `allocPhysical()` directly; only a
     family-unwired/parked VM goes through `wire()`.
-- **P4 (on `dev/bar1-v341-lease-p4`, default off; initial `p4` installed for baseline/short test, `p4b` built/not yet installed)**
+- **P4 (on `dev/bar1-v341-lease-p4`, default off / opt-in; final `p4c` installed and validated on hardware)**
   - **Lease statistics/type audit**: process-local atomic counters for `attempt/ok/skip/fail`,
     `pageoff/pageoff_fail`, `relbytes`, `retire_leak`, attempt/import texture types and skip/fail
     reasons; lease=1 logs two `syslog(LOG_NOTICE)` lines (`surfvram lease stats` / `surfvram lease audit`)
@@ -104,40 +104,58 @@ VRAM objects from kernel BAR1 mappings, and adds an opt-in lifecycle for idle su
     format list, not a live view; active views remain guarded by `_nviews`, `_swzView`,
     `_sampledDepthView`, `_tbView` and `_ownView`. The guard was removed and a regression
     test/negative control added.
+  - **Next-use family-VRAM re-import + `relbytes` fix (`2cf690c`)**: the earlier P4 converted idle
+    wrappers to private images permanently, which left long-lived WindowServer/IINA/terminal wrappers on
+    the slow copy path (stutter and display glitches). Revoked wrappers now carry `_vramRevoked`; on
+    their next use (bind, render-pass attachments, view creation or CPU `replaceRegion`) they re-create
+    the family-VRAM alias, swap image/buffer back, mark the surface tag current, rewrite the bindless
+    slot and retire the old private image through the same grace horizon. Pending GPU writes block
+    re-import; if the import is refused the private image remains as fallback. A `reimport` /
+    `reimport_fail` audit counter was added, and `relbytes` now captures the buffer size before
+    retirement (previously always 0).
 
-## P4 packages (p4b built, not installed; p4 was installed for baseline/short test)
+## P4 packages (`p4c` installed and validated; default-off)
 
-- **`p4b` (fixed plugin, not installed)**: `build/pkgroot-phase3c12-lease-p4b` (92 files verified by
+- **`p4c` (final validated package)**: `build/pkgroot-phase3c12-lease-p4c` (92 files verified by
   `SHA256SUMS` + `sums_complete.sh` + `check_package.sh`; codesign verified; official 3.4.1
   Info.plist/CodeResources preserved; VERSION `3.4.1`).
   - NVRM `e85cd7a59c194d3392f0a257883c4b1c3098a4619f88e5810c907d0357e9196d` (17,397,200 B; same as safe2)
   - NVRMFB `7dcb0bb823ddcddf33347fcb015f824856adc023780734169b57347a23d9b3b7` (1,216,808 B)
   - NVAccel macOS 15 / Extensions: `ff8ed9efd78956f4044887c86a62fda35a4210b8c5d63f4cf3e16d4462bf6005` (351,232 B)
   - NVAccel macOS 26: `c1eed9a088ff38b9cf238acf6502a6d4d08fb4719992e876a7e88325fad95844` (353,760 B)
-  - NVMTLDriver signed release: `b000df6eec436cc2f0eb604fd4aa4282c8728cb1818f90361f83cf67ec7d48cc` (2,453,440 B; unsigned build `78e4226a…68fb`)
-  - USB recovery tarball: `/Volumes/1401/NullMothRollback/custom-builds/pkgroot-phase3c12-lease-p4b.tar.gz`
-    (189,889,603 B, SHA256 `460b0233ff1d502e5572f3cec4f2d0698e773d09bb4d436640b28c4b20c7d1ca`, 164 entries, 2 symlinks).
-- **`p4` (initial candidate; currently installed, plugin `f5f322cf…3ae5`)**: `build/pkgroot-phase3c12-lease-p4`
-  (same binaries except old plugin; USB `pkgroot-phase3c12-lease-p4.tar.gz`, 189,889,491 B,
-  SHA256 `61b937d5b11ae181bc17a5ac49db4c3427d260937b9db1a7bc98d2ec53228f20`). Installed 2026-12-24
-  09:33 with backup `/Library/NullMoth/backup-20261224-093312.50Czto` (safe2); reboot 09:36:23 good,
-  no new panic; default-off baseline passed (`pressure=2`, `high=75`, `low=60`, `released/pagein=0`).
-  Short test at `high=1/low=0` + `surface_lease=1` (pressure 2, `pstate=1`) showed stats/audit and
-  pressure gating working, but all attempts `skip=type` (`ok=0/pageoff=0`), which led to `5f59bdf`.
-- **Current state**: the running system still has the old `p4` package installed; `p4b` is not installed
-  yet. Short-test sysctls were left at `surface_lease=1`, `high=1`, `low=0`, `auto_release=0` (all
-  attempts skipped, `released/pagein=0`); disable `surface_lease` and restore `high=75/low=60` before
-  installing `p4b`. All P4 switches (`debug.nvaccel_vm_auto_release`, pressure watermarks default 75/60)
-  remain default-off/inactive until explicitly enabled.
+  - NVMTLDriver signed release: `d5f9357ca24b7a2bc2cf0b2857b882dd97086e4758402701bca40b2f9f4d467b` (2,458,128 B; unsigned build `ee82d852…72ba`)
+  - USB recovery tarball: `/Volumes/1401/NullMothRollback/custom-builds/pkgroot-phase3c12-lease-p4c.tar.gz`
+    (189,892,268 B, SHA256 `36834d327d162eeec976a059ca5fe75ad537334d42900b54da1b9f9b84614c29`, 164 entries, 2 symlinks).
+  - Installed 2026-12-24 17:52:30 with backup `/Library/NullMoth/backup-20261224-175230.aN9i3K` (contains
+    `p4b`); previous safe2 backup `/Library/NullMoth/backup-20261224-093312.50Czto` remains the rollback
+    target for safe2.
+- **History**: `p4` (`build/pkgroot-phase3c12-lease-p4`) installed baseline-verified but all lease
+  attempts were `skip=type` (fixed in `5f59bdf` / `p4b`); `p4b` lease-only turned IINA/terminal wrappers
+  into permanent private copies and caused stutter/glitches (fixed in `2cf690c` / `p4c`). Earlier
+  packages are superseded; do not enable lease on `p4`/`p4b`.
 
 ## Validated results (RTX 2070 TU106, macOS 26.7.3)
 
 - Host suite: `310 passed / 2 existing zstd dependency failures / 1 skip / 9 not run (322)` on the
   installed safe branch (Python 3.12). On the P4 source branch with Python 3.14.6 and the test
   zstd-path fix: `313 passed / 0 failed / 1 skip / 9 not run (323)`; plugin and NVRMFB/NVAccel
-  (macOS 15/26) builds 0 warnings. The initial `p4` package was installed and passed the default-off
-  baseline/reboot check, but its short test exposed the `_i.vfl` `skip=type` bug fixed in `5f59bdf`;
-  full P4 lease/auto-release validation is pending installation of `p4b`.
+  (macOS 15/26) builds 0 warnings.
+- **P4 hardware validation (`p4c`, plugin `d5f9357c…467b`, default-off restored and rebooted clean)**:
+  - Lease-only (`high=1/low=0`, `surface_lease=1`, `auto_release=0`): WindowServer `ok=1235`,
+    `reimport=1106`, `skip=0`, `fail=0`, `reimport_fail=0`, `retire_leak=0`; OpenCode `39 ok/29 reimport`;
+    Terminal `41 ok/18 reimport`; IINA `10 ok/3 reimport` after an earlier active phase. No stutter or
+    display glitches.
+  - Auto release (`auto_release=1`): `passes=88`, `state=1`, `released=17` / `207,159,296 B`,
+    `pagein=3` / `22,487,040 B`, `release_fail=0`, `pagein_fail=0`, `pressure=4`; CE page-in restored
+    surface 363 (16,588,800 B, 6311 µs) and surface 420 (2,949,120 B, 1150/1163 µs); continued auto
+    releases (64 KiB, 4.5 MiB, 4 MiB) all succeeded. No stutter or display glitches.
+  - Restored defaults and rebooted with 17 released + 3 page-in backings: `bootguard.log` good on
+    2026-12-25 04:34:07, no new kernel panic (only pre-existing 2026-12-24-045620 and 2026-12-22-094843),
+    defaults `surface_lease=0`, `auto_release=0`, `high=75`, `low=60`, `released=0`, `pagein=0`,
+    `pressure=1`.
+  - **P4 remains opt-in / default off**: normal pressure is ~1–6%, below the default 75/60
+    watermarks, so nothing triggers unless explicitly enabled (and thresholds lowered to the current
+    load if desired).
 - NVAccel macOS 15/26 builds: 0 warnings / 0 link warnings (VRAM ABI v4).
 - Long-term `surface_lease=1` observation (~2 h+ typical IINA/browser/window load):
   `refused_budget/rm/frag = 0`, `table_highwater = 0`, `dropped = 0`, no new kernel panic/UAF;
