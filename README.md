@@ -171,6 +171,31 @@ VRAM objects from kernel BAR1 mappings, and adds an opt-in lifecycle for idle su
 - Controlled release of 429 backings and the subsequent clean reboot verify the
   `IOAccelVidMemoryList` shutdown fix in practice.
 
+## P1 WindowServer plugin performance port (default-off)
+
+Ports of upstream open PRs **#795** (`plugin: defer WindowServer's imported-page surface uploads`) and **#796**
+(`plugin: keep WindowServer's read-only surface images briefly`) onto this plugin tree, kept independently
+switchable and **default off** here until hardware A/B validation. Plugin-only: no kext/ABI change.
+
+- **#795 — deferred imported-page uploads (`NVMTL_WS_DEFER`)**: `nvmtl_vk_image_write_host` no longer waits on
+  the submission fence for WindowServer's >= 2 MiB imported-page uploads. The in-flight command buffer is kept on
+  the image's existing `up_token` async slot and every consumer that overwrites, reads back, migrates, uploads
+  again or frees the image finishes it first through `nvmtl_vk_image_upload_barrier`; the shared host-page lease
+  is held until the finish. Values: unset/`0` off; `1`/`windowserver`/`ws` WindowServer only; `all` every process
+  for testing. Upstream reported ~7.6 ms average / 24 ms worst upload wait with a 2560×1870 preview surface.
+- **#796 — read-only private-image path + short keep cache (`NVMTL_WS_PRIVATE_NEW`)**: untagged single-plane
+  surfaces wrapped for `ShaderRead` only in WindowServer use a private image (no family-VRAM import miss);
+  RenderTarget/ShaderWrite wrappers stay on the existing path. A bounded 16-slot 128 MB / 400 ms LRU keeps the
+  private backing strongly so the next wrapper aliases it; cookie + surface identity checks prevent stale reuse.
+  Values: unset/`0` off; `1`/`read`/`windowserver`/`ws` WindowServer read-only wrappers only; `all` every process
+  and all wrappers (old broad mode for A/B). `NVMTL_WS_PRIVATE_KEEP_MB` (default 128, `0` off) and
+  `NVMTL_WS_PRIVATE_KEEP_MS` (default 400) tune the keep cache.
+- Both features are off unless enabled, read their env at first use (use `/Library/GPUBundles/nvmtl/nvrm610.conf`
+  user block or `launchctl setenv` + restart the target/WindowServer), and are covered by
+  `tools/test_ws_plugin_perf.py` source-contract and negative-control checks.
+- Upstream joint-test data (RTX 4060 Laptop, 4 GiB BAR1, macOS 26.7.3, Chrome Bilibili 4K60): WindowServer+Chrome
+  CPU 160.7% → 147.0% → 142.7%, no GPU crash/timeout; individual PRs were not tested in isolation upstream.
+
 ## Switches and safety
 
 All experimental behavior is default-off and resets across reboots unless noted.
@@ -189,6 +214,9 @@ All experimental behavior is default-off and resets across reboots unless noted.
 | `debug.nvrmfb_vram_ce_zero` | `0` | CE zeroing for deferred (initially-unmapped) VIDMEM grants. |
 | `debug.nvaccel_vm_sysmem_fallback` | `0` | Explicit sysmem fallback; `1`/`2` are testing modes, not for daily use. |
 | `debug.nvrmfb_flip_latch` | `1` | Flip latch wait mode (default behavior). |
+| `NVMTL_WS_DEFER` (env) | off | P1 #795: `1`/`windowserver`/`ws` defers WindowServer >= 2 MiB imported-page uploads; `all` enables the deferral in every process. |
+| `NVMTL_WS_PRIVATE_NEW` (env) | off | P1 #796: `1`/`read` uses private images for untagged read-only wrappers in WindowServer; `all` does every wrapper in every process. |
+| `NVMTL_WS_PRIVATE_KEEP_MB` / `NVMTL_WS_PRIVATE_KEEP_MS` (env) | `128` / `400` | P1 #796: bounds of the 16-slot strong keep cache for those private backings (`MB=0` disables). |
 | `debug.nvrm_memdiag` | absent/`0` | Diagnostic-only builds; never leave the early `memdiag=1` diagnostic NVRM installed for daily use. |
 
 `surface_lease=1` alone only drops the plugin's idle family-VRAM import; actual backing release needs
