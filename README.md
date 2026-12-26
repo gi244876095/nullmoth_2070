@@ -2,7 +2,7 @@
 
 > 中文简介：这是基于 upstream `nullmoth/nvidia-macos-driver` `v3.4.1` 的个人 fork，记录并验证针对
 > **RTX 2070 (TU106, 8 GB, 256 MiB BAR1)** + macOS 26 的 3C/3D 与安全 surface lease 优化。
-> 这是实验性分支，不是官方发布；所有新开关默认关闭，安装前请保留可回滚的旧驱动包。
+> 当前 `main` 为已在 RTX 2070 / 256 MiB BAR1 实机验证的 p4c 驱动线（仍属个人实验性 fork，非官方发布）；所有新开关默认关闭，安装前请保留可回滚的旧驱动包。
 > 原创 fork 文档/说明部分附加 MITNC-1.0（`LicenseRef-MITNC-1.0`）；upstream 代码与第三方组件保留原许可证，详见 [Licensing and credits](#licensing-and-credits)。
 
 This is a personal, experimental fork of
@@ -24,10 +24,15 @@ VRAM objects from kernel BAR1 mappings, and adds an opt-in lifecycle for idle su
 
 | Branch | Contents |
 |---|---|
-| `main` | Upstream baseline plus this fork README |
+| `main` | **Validated p4c line** (formerly `dev/bar1-v341-lease-p4`; code commit `90ae8d8` + README update; source of installed `p4c` package): v3.4.1-based 3C/3D + P4 surface lease, default-off opt-in switches; P4 hardware validated 2026-12-25 |
 | `dev/bar1-v341-lease-safe` | Installed/validated safe lease branch: v3.4.1-based 3C/3D work + safe surface-VRAM lease + `IOAccelVidMemoryList` lifetime fix (code commits through `0bc7b1c`) |
-| `dev/bar1-v341-lease-p4` | **P4 branch** (final `p4c` package installed and validated on hardware; default-off, opt-in): statistics/type audit, per-tick batch/idle_ms/poll tuning, NVRMFB read-only pressure watermarks, pressure-gated plugin lease with next-use family-VRAM re-import, opt-in NVAccel auto idle-backing release |
 | `dev/bar1-v341` | Earlier 3C/3D and NVRM diagnostic history (reverted early lease + memdiag diagnostics; not the safe lease tip) |
+| `dev/bar1-v341-ws-plugin` | P1 WindowServer plugin candidates: PR #795 deferred imported-page uploads (`NVMTL_WS_DEFER`) and PR #796 read-only private images (`NVMTL_WS_PRIVATE_NEW`, use `read`); default off, short hardware validation passed |
+| `dev/bar1-v341-surface-guard` | P2 #815 Safari readback guard (`mach_vm_region_recurse` range checks before host import/CPU copy); always-on in package, short hardware validation passed |
+| `dev/bar1-v341-metal-perf` | P3 Metal/WindowServer performance batch (`560a483`/`87f5cd9`/`d78d09d`): AIR hash reuse, WindowServer image pool, nvconv diagnostic skip; default off, single-variable validated (no regression; AIR/DIAG_SKIP no measured gain) |
+| `fork/upstream-main` | Archive of previous `main` (upstream `main`/`9b26f25` + fork README/docs, `70ff214`); upstream sync reference, not the installed driver line |
+
+Tags: `p4c-2026-12-25` (annotated, at `90ae8d8`), `archive/main-70ff214` (previous `main`). P1/P2/P3 remain standalone candidates and are not merged with each other or with `main`.
 
 ## Implemented changes (v3.4.1-based branch)
 
@@ -77,7 +82,7 @@ VRAM objects from kernel BAR1 mappings, and adds an opt-in lifecycle for idle su
     and leave a dangling entry, crashing `unwireAllVidMemory` at shutdown). `NVVidMemory` now tracks
     `fBackingReleasedWired` and restores such a VM through `allocPhysical()` directly; only a
     family-unwired/parked VM goes through `wire()`.
-- **P4 (on `dev/bar1-v341-lease-p4`, default off / opt-in; final `p4c` installed and validated on hardware)**
+- **P4 (on `main`, formerly `dev/bar1-v341-lease-p4`; default off / opt-in; final `p4c` installed and validated on hardware)**
   - **Lease statistics/type audit**: process-local atomic counters for `attempt/ok/skip/fail`,
     `pageoff/pageoff_fail`, `relbytes`, `retire_leak`, attempt/import texture types and skip/fail
     reasons; lease=1 logs two `syslog(LOG_NOTICE)` lines (`surfvram lease stats` / `surfvram lease audit`)
@@ -156,6 +161,11 @@ VRAM objects from kernel BAR1 mappings, and adds an opt-in lifecycle for idle su
   - **P4 remains opt-in / default off**: normal pressure is ~1–6%, below the default 75/60
     watermarks, so nothing triggers unless explicitly enabled (and thresholds lowered to the current
     load if desired).
+- **P1/P2/P3 candidates (2026-12-25, standalone `dev/*` branches; not merged)**:
+  - P2 `dev/bar1-v341-surface-guard` installed 07:53:28, boot good 08:10:19, plugin `6c914315…11e1`, no Safari crashes or guard hits.
+  - P1 `dev/bar1-v341-ws-plugin` installed 08:24:14, boot good 08:27:02, plugin `47d275be…3d62`; `NVMTL_WS_DEFER=1` (boot 08:31:24) and `NVMTL_WS_PRIVATE_NEW=read` (boot 08:37:49) passed short tests.
+  - P3 `dev/bar1-v341-metal-perf` installed 08:46:33, boot good 08:49:05, plugin `9d483acb…3ea27`; all default-off switches validated: AIR hash reuse Geekbench Metal median 22,683 vs baseline 22,814 (no gain/no regression), WindowServer image pool `ws` short desktop test OK, nvconv diagnostic skip median 22,682 on quiet runs (no regression).
+  - Face Detection subtest remains 0 due to pre-existing Metal ML output vs CPU TFLite tolerance >1e-4 (not P1/P2/P3); see DEBUG.md DEV-0122.
 - NVAccel macOS 15/26 builds: 0 warnings / 0 link warnings (VRAM ABI v4).
 - Long-term `surface_lease=1` observation (~2 h+ typical IINA/browser/window load):
   `refused_budget/rm/frag = 0`, `table_highwater = 0`, `dropped = 0`, no new kernel panic/UAF;
