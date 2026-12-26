@@ -2,7 +2,7 @@
 
 > 中文简介：这是基于 upstream `nullmoth/nvidia-macos-driver` `v3.4.1` 的个人 fork，记录并验证针对
 > **RTX 2070 (TU106, 8 GB, 256 MiB BAR1)** + macOS 26 的 3C/3D 与安全 surface lease 优化。
-> 当前 `main` 为已在 RTX 2070 / 256 MiB BAR1 实机验证的 p4c 驱动线（仍属个人实验性 fork，非官方发布）；所有新开关默认关闭，安装前请保留可回滚的旧驱动包。
+> 当前 `main` 为已在 RTX 2070 / 256 MiB BAR1 实机验证的 p4c lease-default 日常基准（仍属个人实验性 fork，非官方发布）；编译默认 `surface_lease=1` / `auto_release=1`，仍受默认 75/60 压力水位门控（仅高压力时回收），其余实验开关默认关闭；安装前请保留可回滚的旧驱动包。
 > 原创 fork 文档/说明部分附加 MITNC-1.0（`LicenseRef-MITNC-1.0`）；upstream 代码与第三方组件保留原许可证，详见 [Licensing and credits](#licensing-and-credits)。
 
 This is a personal, experimental fork of
@@ -18,22 +18,23 @@ On a 256 MiB BAR1 card, long-running desktop use accumulated many WindowServer/s
 The original 4K scanout reserve left a 218,169,344 B surface budget (`display 33,488,896 B`); after
 hours of use, IINA 16 MiB surface requests failed with `mapMemory(KERNEL) failed` / `BAR1 full` /
 `FRAGMENTED`, and video playback could corrupt. The work below reduces the BAR1 footprint, decouples
-VRAM objects from kernel BAR1 mappings, and adds an opt-in lifecycle for idle surface VRAM imports.
+VRAM objects from kernel BAR1 mappings, and adds a pressure-gated lifecycle for idle surface VRAM imports (lease and auto-release compiled on by default; watermarks 75/60).
 
 ## Branches
 
 | Branch | Contents |
 |---|---|
-| `main` | **Validated p4c line** (formerly `dev/bar1-v341-lease-p4`; code commit `90ae8d8` + README update; source of installed `p4c` package): v3.4.1-based 3C/3D + P4 surface lease, default-off opt-in switches; P4 hardware validated 2026-12-25 |
-| `dev/bar1-v341-lease-default` | Default-on lease candidate based on `main`: `surface_lease=1` and `auto_release=1` by default, still pressure-gated by default watermarks `high=75`/`low=60` |
+| `main` | **Validated p4c lease-default baseline** (formerly `dev/bar1-v341-lease-default`; code commit `07a73e7` + README update; source of installed `lease-default` package): v3.4.1-based 3C/3D + P4 surface lease, compiled defaults `surface_lease=1` / `auto_release=1`, pressure-gated by default watermarks `high=75` / `low=60`; hardware validated 2026-12-25. Earlier default-off `p4c` line remains at tag `p4c-2026-12-25` (`90ae8d8`) |
+| `dev/bar1-v341-lease-default` | Merged into `main` (`07a73e7`); former default-on lease candidate branch, kept as archive |
 | `dev/bar1-v341-lease-safe` | Installed/validated safe lease branch: v3.4.1-based 3C/3D work + safe surface-VRAM lease + `IOAccelVidMemoryList` lifetime fix (code commits through `0bc7b1c`) |
 | `dev/bar1-v341` | Earlier 3C/3D and NVRM diagnostic history (reverted early lease + memdiag diagnostics; not the safe lease tip) |
 | `dev/bar1-v341-ws-plugin` | P1 WindowServer plugin candidates: PR #795 deferred imported-page uploads (`NVMTL_WS_DEFER`) and PR #796 read-only private images (`NVMTL_WS_PRIVATE_NEW`, use `read`); default off, short hardware validation passed |
 | `dev/bar1-v341-surface-guard` | P2 #815 Safari readback guard (`mach_vm_region_recurse` range checks before host import/CPU copy); always-on in package, short hardware validation passed |
 | `dev/bar1-v341-metal-perf` | P3 Metal/WindowServer performance batch (`560a483`/`87f5cd9`/`d78d09d`): AIR hash reuse, WindowServer image pool, nvconv diagnostic skip; default off, single-variable validated (no regression; AIR/DIAG_SKIP no measured gain) |
+| `dev/bar1-v341-metal-metadata` | P5 Metal metadata/binding cache port on the P3 base (`NVMTL_META_CACHE=1`, default off): hardware A/B median +0.84% (within noise), no clear gain or regression; not merged, kept for reference |
 | `fork/upstream-main` | Archive of previous `main` (upstream `main`/`9b26f25` + fork README/docs, `70ff214`); upstream sync reference, not the installed driver line |
 
-Tags: `p4c-2026-12-25` (annotated, at `90ae8d8`), `archive/main-70ff214` (previous `main`). P1/P2/P3 remain standalone candidates and are not merged with each other or with `main`.
+Tags: `p4c-2026-12-25` (annotated, at `90ae8d8`), `archive/main-70ff214` (previous `main`). P1/P2/P3/P5 remain standalone candidates and are not merged with each other or with `main`.
 
 ## Implemented changes (v3.4.1-based branch)
 
@@ -71,7 +72,7 @@ Tags: `p4c-2026-12-25` (annotated, at `90ae8d8`), `archive/main-70ff214` (previo
     non-scanout/type/idle/pending/GPU-map guards, and restore it on next import by copying the
     authoritative IOSurface pages into new VRAM through the copy engine (`nvaccel_vm_released`,
     `released_bytes`, `pagein`, `pagein_bytes`, `pagein_fail`).
-  - Plugin-side lease (`debug.nvaccel_vm_surface_lease`, default 1 on `dev/bar1-v341-lease-default` / 0 on `main`; pressure-gated): idle surface-VRAM wrappers drop
+  - Plugin-side lease (`debug.nvaccel_vm_surface_lease`, compiled default `1` on `main`; pressure-gated; `0` on tag `p4c-2026-12-25`): idle surface-VRAM wrappers drop
     their family-VRAM import and switch to a private image; the placed alias and imported buffer are
     retired together through one deferred grace node under a single horizon (image destroyed before
     buffer), bindless descriptors are rewritten before retirement, and image attributes/refs/views are
@@ -83,7 +84,7 @@ Tags: `p4c-2026-12-25` (annotated, at `90ae8d8`), `archive/main-70ff214` (previo
     and leave a dangling entry, crashing `unwireAllVidMemory` at shutdown). `NVVidMemory` now tracks
     `fBackingReleasedWired` and restores such a VM through `allocPhysical()` directly; only a
     family-unwired/parked VM goes through `wire()`.
-- **P4 (on `main`; validated on hardware as `p4c`; on `dev/bar1-v341-lease-default` the compiled defaults are `surface_lease=1` and `auto_release=1`, still gated by default high 75 / low 60 pressure watermarks)**
+- **P4 (on `main`; validated on hardware; compiled defaults `surface_lease=1` and `auto_release=1` since `07a73e7`, gated by default high 75 / low 60 pressure watermarks; tag `p4c-2026-12-25` keeps the earlier default-off opt-in line)**
   - **Lease statistics/type audit**: process-local atomic counters for `attempt/ok/skip/fail`,
     `pageoff/pageoff_fail`, `relbytes`, `retire_leak`, attempt/import texture types and skip/fail
     reasons; lease=1 logs two `syslog(LOG_NOTICE)` lines (`surfvram lease stats` / `surfvram lease audit`)
@@ -99,7 +100,7 @@ Tags: `p4c-2026-12-25` (annotated, at `90ae8d8`), `archive/main-70ff214` (previo
     same data through the `nvVramPressure` platform call (`NVRM_VRAM_PRESSURE_ABI_VERSION 1`).
   - **Pressure-gated lease**: the plugin only drops idle surface imports while pressure is at/above the
     high watermark, with low-watermark hysteresis; a missing pressure sysctl keeps the pre-P4 fallback.
-  - **Auto idle-backing release**: `debug.nvaccel_vm_auto_release=1` by default on `dev/bar1-v341-lease-default` (0 on `main`); with
+  - **Auto idle-backing release**: `debug.nvaccel_vm_auto_release=1` by default on `main` (`0` on tag `p4c-2026-12-25`); with
     `surface_lease=1`, the periodic utilization timer (5 s throttle) applies the same pressure hysteresis
     and calls the existing guarded `nvVmReclaimIdleBackings` (RM refs, pending marks, scanout, GPU map,
     family try-lock, 5 s idle threshold); next use restores through the existing CE page-in path.
@@ -120,9 +121,22 @@ Tags: `p4c-2026-12-25` (annotated, at `90ae8d8`), `archive/main-70ff214` (previo
     `reimport_fail` audit counter was added, and `relbytes` now captures the buffer size before
     retirement (previously always 0).
 
-## P4 packages (`p4c` installed and validated; default-off)
+## P4 packages (lease-default baseline; earlier p4c default-off package)
 
-- **`p4c` (final validated package)**: `build/pkgroot-phase3c12-lease-p4c` (92 files verified by
+- **`lease-default` (current `main` baseline)**: `build/pkgroot-phase3c12-lease-default` (92 files verified by
+  `SHA256SUMS` + `sums_complete.sh` + `check_package.sh`; codesign verified; official 3.4.1
+  Info.plist/CodeResources preserved; VERSION `3.4.1`).
+  - NVRM `e85cd7a59c194d3392f0a257883c4b1c3098a4619f88e5810c907d0357e9196d` (17,397,200 B)
+  - NVRMFB `7dcb0bb823ddcddf33347fcb015f824856adc023780734169b57347a23d9b3b7` (1,216,808 B)
+  - NVAccel macOS 15 / Extensions: `dc4ff36c2e0b1fcfe3d56decb0a3fe3627b7cb5c0e65659f941d485e319330d0` (351,232 B)
+  - NVAccel macOS 26: `e948fbf094f12bb21cb8cc0e026a3b2bb740c560dff3500d7a3327ac76e6f5ed` (353,760 B)
+  - NVMTLDriver signed release: `d5f9357ca24b7a2bc2cf0b2857b882dd97086e4758402701bca40b2f9f4d467b` (2,458,128 B)
+  - USB recovery tarball: `/Volumes/1401/NullMothRollback/custom-builds/pkgroot-phase3c12-lease-default.tar.gz`
+    (189,892,828 B, SHA256 `30853631dde379a6f1413dcff82fd17b68580df24b9efbfd1990ea0740dabf21`).
+  - Latest reinstall 2026-12-25 23:34:24, boot good 23:36:02, backup
+    `/Library/NullMoth/backup-20261225-233424.lQHgaL` (contains the earlier P5 candidate). Rollback to
+    the default-off line: reinstall `build/pkgroot-phase3c12-lease-p4c`.
+- **`p4c` (previous validated package, default-off)**: `build/pkgroot-phase3c12-lease-p4c` (92 files verified by
   `SHA256SUMS` + `sums_complete.sh` + `check_package.sh`; codesign verified; official 3.4.1
   Info.plist/CodeResources preserved; VERSION `3.4.1`).
   - NVRM `e85cd7a59c194d3392f0a257883c4b1c3098a4619f88e5810c907d0357e9196d` (17,397,200 B; same as safe2)
@@ -143,9 +157,9 @@ Tags: `p4c-2026-12-25` (annotated, at `90ae8d8`), `archive/main-70ff214` (previo
 ## Validated results (RTX 2070 TU106, macOS 26.7.3)
 
 - Host suite: `310 passed / 2 existing zstd dependency failures / 1 skip / 9 not run (322)` on the
-  installed safe branch (Python 3.12). On the P4 source branch with Python 3.14.6 and the test
-  zstd-path fix: `313 passed / 0 failed / 1 skip / 9 not run (323)`; plugin and NVRMFB/NVAccel
-  (macOS 15/26) builds 0 warnings.
+  installed safe branch (Python 3.12). On the P4 source branch and lease-default branch with Python
+  3.14.6 and the test zstd-path fix: `313 passed / 0 failed / 1 skip / 9 not run (323)`; plugin and
+  NVRMFB/NVAccel (macOS 15/26) builds 0 warnings.
 - **P4 hardware validation (`p4c`, plugin `d5f9357c…467b`, default-off restored and rebooted clean)**:
   - Lease-only (`high=1/low=0`, `surface_lease=1`, `auto_release=0`): WindowServer `ok=1235`,
     `reimport=1106`, `skip=0`, `fail=0`, `reimport_fail=0`, `retire_leak=0`; OpenCode `39 ok/29 reimport`;
@@ -159,14 +173,24 @@ Tags: `p4c-2026-12-25` (annotated, at `90ae8d8`), `archive/main-70ff214` (previo
     2026-12-25 04:34:07, no new kernel panic (only pre-existing 2026-12-24-045620 and 2026-12-22-094843),
     defaults `surface_lease=0`, `auto_release=0`, `high=75`, `low=60`, `released=0`, `pagein=0`,
     `pressure=1`.
-  - **P4 remains opt-in / default off**: normal pressure is ~1–6%, below the default 75/60
+  - **`p4c` remains opt-in / default off**: normal pressure is ~1–6%, below the default 75/60
     watermarks, so nothing triggers unless explicitly enabled (and thresholds lowered to the current
-    load if desired).
-- **P1/P2/P3 candidates (2026-12-25, standalone `dev/*` branches; not merged)**:
+    load if desired). On `main` (`lease-default`) the compiled defaults are on but pressure-gated by
+    the same 75/60 watermarks.
+- **Lease-default baseline validation (`main`, plugin `d5f9357c…467b`, compiled defaults on)**:
+  - Installed `build/pkgroot-phase3c12-lease-default` 2026-12-25 19:46:28 and again 23:34:24 (latest
+    backup `/Library/NullMoth/backup-20261225-233424.lQHgaL`); `bootguard.log` good 19:48:26 and
+    23:36:02, no new kernel panic (only pre-existing 2026-12-24-045620 and 2026-12-22-094843).
+  - Defaults verified: `surface_lease=1`, `auto_release=1`, `high=75`, `low=60`, `pressure=2`,
+    `auto_release_passes=0`, `auto_release_state=0`, `released=0`, `pagein=0`;
+    `/Library/GPUBundles/nvmtl/nvrm610.conf` original 5 lines. Because normal pressure is ~1–6%
+    (below 60/75), compiled-on auto reclaim stays idle.
+- **P1/P2/P3/P5 candidates (2026-12-25, standalone `dev/*` branches; not merged)**:
   - P2 `dev/bar1-v341-surface-guard` installed 07:53:28, boot good 08:10:19, plugin `6c914315…11e1`, no Safari crashes or guard hits.
   - P1 `dev/bar1-v341-ws-plugin` installed 08:24:14, boot good 08:27:02, plugin `47d275be…3d62`; `NVMTL_WS_DEFER=1` (boot 08:31:24) and `NVMTL_WS_PRIVATE_NEW=read` (boot 08:37:49) passed short tests.
   - P3 `dev/bar1-v341-metal-perf` installed 08:46:33, boot good 08:49:05, plugin `9d483acb…3ea27`; all default-off switches validated: AIR hash reuse Geekbench Metal median 22,683 vs baseline 22,814 (no gain/no regression), WindowServer image pool `ws` short desktop test OK, nvconv diagnostic skip median 22,682 on quiet runs (no regression).
-  - Face Detection subtest remains 0 due to pre-existing Metal ML output vs CPU TFLite tolerance >1e-4 (not P1/P2/P3); see DEBUG.md DEV-0122.
+  - P5 `dev/bar1-v341-metal-metadata` (on P3 base) installed 22:34:14, boot good 22:37:05, plugin `19c6bac5…fb1f0e`; Geekbench Metal default-off median 22,654 vs `NVMTL_META_CACHE=1` 22,844 (+0.84%, within noise), META+AIR 22,846, `NVMTL_ADDR_TEX_VERIFY=1` no FAILED; no clear gain/no regression, not merged, rolled back to lease-default.
+  - Face Detection subtest remains 0 due to pre-existing Metal ML output vs CPU TFLite tolerance >1e-4 (not P1/P2/P3/P5); see DEBUG.md DEV-0122.
 - NVAccel macOS 15/26 builds: 0 warnings / 0 link warnings (VRAM ABI v4).
 - Long-term `surface_lease=1` observation (~2 h+ typical IINA/browser/window load):
   `refused_budget/rm/frag = 0`, `table_highwater = 0`, `dropped = 0`, no new kernel panic/UAF;
@@ -184,12 +208,12 @@ Tags: `p4c-2026-12-25` (annotated, at `90ae8d8`), `archive/main-70ff214` (previo
 
 ## Switches and safety
 
-Most experimental behavior is default-off. On `dev/bar1-v341-lease-default`, `debug.nvaccel_vm_surface_lease` and `debug.nvaccel_vm_auto_release` default to `1`, while high/low pressure watermarks stay `75`/`60` so idle reclaim only starts above 75% pressure and stops at/below 60%. Runtime sysctl changes reset to the compiled defaults across reboots.
+Most experimental behavior is default-off. On `main` (lease-default), `debug.nvaccel_vm_surface_lease` and `debug.nvaccel_vm_auto_release` compile as `1`, while high/low pressure watermarks stay `75`/`60` so idle reclaim only starts above 75% pressure and stops at/below 60%. Runtime sysctl changes reset to the compiled defaults across reboots.
 
 | Sysctl / mechanism | Default | Meaning |
 |---|---|---|
-| `debug.nvaccel_vm_surface_lease` | `1` on `dev/bar1-v341-lease-default` (`0` on `main`) | Idle surface-VRAM import lease; only converts while NVRMFB pressure is at/above the high watermark (low-watermark hysteresis). Only use a build from the current safe/P4 branch tip; historical 3C12 `65de8e9` before the joint grace and list fixes was unsafe. |
-| `debug.nvaccel_vm_auto_release` | `1` on `dev/bar1-v341-lease-default` (`0` on `main`) | P4: with `surface_lease=1`, release idle surface backings when NVRMFB pressure is above the high watermark (5 s poll/throttle, hysteresis, existing guards). |
+| `debug.nvaccel_vm_surface_lease` | `1` on `main` (`0` on tag `p4c-2026-12-25`) | Idle surface-VRAM import lease; only converts while NVRMFB pressure is at/above the high watermark (low-watermark hysteresis). Only use a build from the current safe/P4 branch tip; historical 3C12 `65de8e9` before the joint grace and list fixes was unsafe. |
+| `debug.nvaccel_vm_auto_release` | `1` on `main` (`0` on tag `p4c-2026-12-25`) | P4: with `surface_lease=1`, release idle surface backings when NVRMFB pressure is above the high watermark (5 s poll/throttle, hysteresis, existing guards). |
 | `debug.nvrmfb_vram_pressure` | read-only | P4: 0..100 pressure = max(live VIDMEM grant bytes / total VRAM, BAR1 budget occupancy). |
 | `debug.nvrmfb_vram_live_bytes` / `debug.nvrmfb_vram_total_bytes` | read-only | P4: live VIDMEM grant bytes (mapped + unmapped) and total VRAM from `VRAM,totalsize`. |
 | `debug.nvrmfb_vram_pressure_high_pct` / `..._low_pct` | `75` / `60` | P4 root-only high/low pressure watermarks (percent, clamped by consumers). |
@@ -205,7 +229,7 @@ Most experimental behavior is default-off. On `dev/bar1-v341-lease-default`, `de
 `surface_lease=1` alone only drops the plugin's idle family-VRAM import; actual backing release needs
 `debug.nvaccel_vm_reclaim_backing=1` under allocation pressure, a root manual
 `debug.nvaccel_vm_release_idle=1`, or `debug.nvaccel_vm_auto_release=1` with `surface_lease=1`
-(default on for `dev/bar1-v341-lease-default`, still pressure-gated at 75/60). Runtime sysctl changes do not persist across reboots. Plugin env knobs on P4 branches:
+(default on for `main`/lease-default, still pressure-gated at 75/60). Runtime sysctl changes do not persist across reboots. Plugin env knobs on P4 branches:
 `NVMTL_SURF_VRAM_BATCH` (default 4, 1..64), `NVMTL_SURF_VRAM_IDLE_MS` (default 4000, clamped
 100..3600000).
 
