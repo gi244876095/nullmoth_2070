@@ -4,7 +4,7 @@
 
 **Base / 基线**: upstream [`nullmoth/nvidia-macos-driver`](https://github.com/nullmoth/nvidia-macos-driver) **v3.4.1**
 
-**Current `main` / 当前主线**: p4c lease-default baseline (code commit `07a73e7`; installed `lease-default` package)
+**Current `main` / 当前主线**: p4c lease-default baseline (code commit `07a73e7`; installed `lease-default` package) + opt-in `-nvrmflip256` for 256 MB BAR1 (`dev/bar1-v341-flip256`, merged 2026-12-26; default copy path)
 
 **Languages / 语言**: [中文](#zh) · [English](#en)
 
@@ -16,7 +16,7 @@
 
 这是 [NullMoth NVIDIA 驱动](https://github.com/nullmoth/nvidia-macos-driver) `v3.4.1` 的个人实验性 fork，记录并验证针对 **RTX 2070（TU106，8 GB，256 MiB BAR1）** + **macOS 26.7.3** 的 3C/3D 显存与 BAR1 优化、安全 surface VRAM lease 和压力门控回收。
 
-当前 `main` 是已经在 RTX 2070 / 256 MiB BAR1 实机验证的 **p4c lease-default** 日常基准：
+当前 `main` 是已经在 RTX 2070 / 256 MiB BAR1 实机验证的 **p4c lease-default** 日常基准，并已并入 `dev/bar1-v341-flip256` 的 opt-in `-nvrmflip256`（2026-12-26）：不传该 boot-arg 时仍保持 copy path：
 - 编译默认 `surface_lease=1`、`auto_release=1`，受默认 `high=75` / `low=60` 压力水位门控（只在显存压力达到高位时开始回收，降到低位后停止）；
 - 其余实验开关默认关闭；
 - 这台机器验证环境：MacPro7,1、i5-13600K、单个 1920×1080@60 显示器、macOS 26.7.3。
@@ -60,6 +60,7 @@
 | `dev/bar1-v341-surface-guard` | P2 #815 Safari 回读范围守卫（host import / CPU copy 前检查 `mach_vm_region_recurse` 范围）；包内实测通过，无异常 |
 | `dev/bar1-v341-metal-perf` | P3 Metal/WindowServer 性能第一批（`560a483`/`87f5cd9`/`d78d09d`）：AIR 哈希复用、WindowServer image pool、卷积诊断跳过；默认关闭，单变量验证无回归、无明确收益 |
 | `dev/bar1-v341-metal-metadata` | P5 Metal metadata/binding cache 移植（基于 P3，`NVMTL_META_CACHE=1`，默认 off）：实测中位 +0.84%（噪声内），无明确收益/无回归，不合并，保留参考 |
+| `dev/bar1-v341-flip256` | 已并入 `main`（`9a9baed`，代码 `78ff003`），保留为归档：opt-in `-nvrmflip256` boot-arg 在未放置的 256 MB BAR1 上启用 zero-copy flip（默认仍 copy path）；RTX 2070 实测 0 refused/timeout/late、撕裂消失、IINA 60 presents/s |
 | `fork/upstream-main` | 旧 `main` 归档（upstream `main`/`9b26f25` + fork README，`70ff214`），仅作上游同步参考 |
 
 标签：`p4c-2026-12-25`（annotated，指向 `90ae8d8`，旧 default-off 线）、`archive/main-70ff214`（旧 main）。P1/P2/P3/P5 是独立候选，不互相合并，也不并入 `main`。仓库中未发布的本地路径、`DEBUG.md`、`plan.md`、U 盘包等仅属于作者本机记录。
@@ -259,7 +260,7 @@ This fork addresses it in three layers:
 | `dev/bar1-v341-surface-guard` | P2 #815 Safari readback guard (`mach_vm_region_recurse` range checks before host import/CPU copy); always-on in the tested package, no regressions |
 | `dev/bar1-v341-metal-perf` | P3 Metal/WindowServer performance batch (`560a483`/`87f5cd9`/`d78d09d`): AIR hash reuse, WindowServer image pool, nvconv diagnostic skip; default off, single-variable validated (no regression; no clear gain) |
 | `dev/bar1-v341-metal-metadata` | P5 Metal metadata/binding cache port on the P3 base (`NVMTL_META_CACHE=1`, default off): hardware A/B median +0.84% (within noise), no clear gain or regression; not merged, kept for reference |
-| `dev/bar1-v341-flip256` | Opt-in `-nvrmflip256` boot-arg for zero-copy scan-out flip on unplaced 256 MB BAR1 (`NVRM auto-go` default stays copy path). Runtime probe and boot test on RTX 2070 256 MB: 0 refused/timeouts/late, tearing gone, IINA 60 presents/s; not merged into `main` |
+| `dev/bar1-v341-flip256` | Opt-in `-nvrmflip256` boot-arg for zero-copy scan-out flip on unplaced 256 MB BAR1 (`NVRM auto-go` default stays copy path). Runtime probe and boot test on RTX 2070 256 MB: 0 refused/timeouts/late, tearing gone, IINA 60 presents/s; merged into `main` (`9a9baed`); kept as an archive |
 | `fork/upstream-main` | Archive of previous `main` (upstream `main`/`9b26f25` + fork README, `70ff214`); upstream sync reference |
 
 Tags: `p4c-2026-12-25` (annotated, at `90ae8d8`, earlier default-off line), `archive/main-70ff214` (previous `main`).
