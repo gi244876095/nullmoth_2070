@@ -408,7 +408,8 @@ static NSMutableSet *nvmtl_identity_set(NSUInteger cap) {
 // The direct-mapped cache also contains only retained members. Invalidate it on
 // removal, clear and transfer; collisions fall through to the identity set.
 // d04dd86 batch: every use is gated by NVMTL_META_CACHE=1; NVMTL_RESSET_CACHE=0 keeps only the original MRU.
-#define NVMTL_RESSET_DM 128   /* must match NVMTLResSet->_dm in NVMTLObjects.h */
+// The table is allocated lazily on the first retained add, so default-off processes carry only the pointer.
+#define NVMTL_RESSET_DM 128
 static int nvmtl_resset_dm_on(void)
 {
     static int on = -1; static dispatch_once_t once;
@@ -425,7 +426,7 @@ _Static_assert(NVMTL_RESSET_DM == 128, "nvmtl_resset_dm_slot keeps 7 bits");
 - (void)addObject:(__unsafe_unretained id)o { if (!o) return; const void *p = (__bridge const void *)o; os_unfair_lock_lock(&_lk);
     for (unsigned k = 0; k < 8; k++) if (_mru[k] == p) { os_unfair_lock_unlock(&_lk); return; }
     const int dm = nvmtl_resset_dm_on();
-    if (dm && _dm[nvmtl_resset_dm_slot(p)] == p) { os_unfair_lock_unlock(&_lk); return; }
+    if (dm && _dm && _dm[nvmtl_resset_dm_slot(p)] == p) { os_unfair_lock_unlock(&_lk); return; }
     // Not one of the recent members: check the argument before it is hashed, outside the lock (see the guard above).
     os_unfair_lock_unlock(&_lk);
     if (!nvmtl_resset_arg_ok(p, __builtin_return_address(0))) return;
@@ -440,13 +441,19 @@ _Static_assert(NVMTL_RESSET_DM == 128, "nvmtl_resset_dm_slot keeps 7 bits");
     if (!had) { [_s addObject:o]; member = o; }
     // An equal object need not be the object retained by NSMutableSet. Cache only the retained member's address.
     _mru[_mruNext++ & 7] = (__bridge const void *)member;
-    if (dm) _dm[nvmtl_resset_dm_slot((__bridge const void *)member)] = (__bridge const void *)member;
+    if (dm) {
+        if (!_dm) _dm = calloc(NVMTL_RESSET_DM, sizeof *_dm);
+        if (_dm) _dm[nvmtl_resset_dm_slot((__bridge const void *)member)] = (__bridge const void *)member;
+    }
     os_unfair_lock_unlock(&_lk); if (!had) nvmtl_resref(o, 1); }
 - (void)removeObject:(id)o { if (!o) return; os_unfair_lock_lock(&_lk); id member = [_s member:o];
     if (member) [_s removeObject:member];
     for (unsigned k = 0; k < 8; k++) if (_mru[k] == (__bridge const void *)member) _mru[k] = NULL;
-    if (member && nvmtl_resset_dm_on() && _dm[nvmtl_resset_dm_slot((__bridge const void *)member)] == (__bridge const void *)member)
-        _dm[nvmtl_resset_dm_slot((__bridge const void *)member)] = NULL;
+    if (member && _dm) {
+        const void *mp = (__bridge const void *)member;
+        const unsigned slot = nvmtl_resset_dm_slot(mp);
+        if (_dm[slot] == mp) _dm[slot] = NULL;
+    }
     os_unfair_lock_unlock(&_lk); if (member) nvmtl_resref(member, -1); }
 // Clearing, copying and sealing never go through -allObjects. That array is autoreleased into the CALLER's pool, and
 // these run on the app's own commit thread: Geekbench 7 never drains that pool, so every resource a command buffer had
@@ -454,7 +461,7 @@ _Static_assert(NVMTL_RESSET_DM == 128, "nvmtl_resset_dm_slot keeps 7 bits");
 // The sets below are owned (+1) and released at the end of scope.
 - (void)removeAllObjects { NSMutableSet *fresh = nvmtl_identity_set(0), *old;
     os_unfair_lock_lock(&_lk); old = _s; _s = fresh; memset(_mru, 0, sizeof _mru);
-    if (nvmtl_resset_dm_on()) memset(_dm, 0, sizeof _dm);
+    if (_dm) memset(_dm, 0, NVMTL_RESSET_DM * sizeof *_dm);
     os_unfair_lock_unlock(&_lk);
     for (id o in old) nvmtl_resref(o, -1); }
 - (id)copyWithZone:(NSZone *)z { atomic_fetch_add(&gRes2Tick, 1);
@@ -471,10 +478,10 @@ _Static_assert(NVMTL_RESSET_DM == 128, "nvmtl_resset_dm_slot keeps 7 bits");
 - (NVMTLResSet *)nvmtlTakeAll { atomic_fetch_add(&gRes2Tick, 1);
     NVMTLResSet *taken = [NVMTLResSet new]; NSMutableSet *empty = taken->_s;
     os_unfair_lock_lock(&_lk); taken->_s = _s; _s = empty; memset(_mru, 0, sizeof _mru);
-    if (nvmtl_resset_dm_on()) memset(_dm, 0, sizeof _dm);
+    if (_dm) memset(_dm, 0, NVMTL_RESSET_DM * sizeof *_dm);
     os_unfair_lock_unlock(&_lk);
     return taken; }
-- (void)dealloc { for (id o in _s) nvmtl_resref(o, -1); }
+- (void)dealloc { free(_dm); _dm = NULL; for (id o in _s) nvmtl_resref(o, -1); }
 @end
 // RESSET-GUARD-END
 

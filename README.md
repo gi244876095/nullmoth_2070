@@ -223,14 +223,17 @@ knobs too).
   separate and is still needed to mark linker/lowerer output immutable.
 - **`NVMTLResSet` direct-mapped cache**: 128-entry retained-member cache after the existing MRU
   (`NVMTL_RESSET_CACHE=0` with the master on falls back to MRU only). Removal, clear and `nvmtlTakeAll`
-  invalidate entries; the cache is off by default and `_dm` is never touched when off.
+  invalidate entries. The table is a lazily allocated pointer (`_dm`, freed in `dealloc`), allocated on
+  the first retained add only when the master switch is on; default-off sets carry no per-set table and
+  `_dm` stays NULL.
 - **Texture-address table cache**: first snapshot builds and caches the 128 texture-address entries;
   texture-slot changes mark only their own entries dirty and buffer-only changes leave the cache intact
   (`NVMTL_ADDR_TEX_INC=0` invalidates and rebuilds all entries; `NVMTL_ADDR_TEX_VERIFY=1` is a diagnostic
   comparison). Without the master switch the old per-snapshot rebuild loop runs unchanged.
 - **Sparse descriptor-mask walk**: visits only named set bits in ascending write order, masking at
   `NVMTL_STEX_BASE` (`NVMTL_SNAP_WALK=0` with the master on keeps the full linear walk; a null mask
-  always takes the full walk).
+  always takes the full walk). The snapshot loop short-circuits on `NVMTL_META_CACHE` before calling
+  `nvmtl_snap_walk_on()`, so default-off runs never touch the helper's `pthread_once`.
 - **Other d04dd86 hunks**: surface wrapper cache key uses a 7×uint64 `NSData` byte key (default keeps
   the `NSArray` key); family-VRAM sharing requires the wrapper to cover all visible surface pixels
   (`nvmtl_surf_wrap_whole`), partial wrappers use private backing; Metal 1D views of Vulkan 1D images
@@ -243,16 +246,16 @@ knobs too).
   `nvmtl_address_snapshot` cache/fallbacks, and the sparse walk; negative controls for default off and
   legacy sub-switches); host **317 passed / 0 failed / 1 skipped / 9 not run (327)**; plugin release
   build 0 warnings, minos 15.0, unsigned SHA256
-  `d8986ac8357a66f7eadeb7895ce95fa447d1b4605069b029359537b42a729167` (2,430,840 B).
+  `ab80e73d2301472ad757906a6c5c0969d3acc5c8b80e531acdd2fd487aa0261b` (2,430,680 B).
 - **Candidate package**: `build/pkgroot-phase3c12-metal-metadata` copied from the P3 default-off
   package `build/pkgroot-phase3c12-metal-perf` (kexts unchanged from p4c/P3: NVRM `e85cd7a5…`,
   NVRMFB `7dcb0bb8…`, NVAccel15 `ff8ed9ef…`/26 `c1eed9a0…`), only the plugin binary replaced and the
   bundle ad-hoc re-signed: signed plugin
-  `10b4dcc8a4ef97c01bf46b906281f43c93d374a987ccb7c1e3f69af7d8a1dedc` (2,468,128 B); official
+  `19c6bac5932554b7dcc3e4fb306c7c763e1ad4741b73669954d5c47856fb1f0e` (2,467,968 B); official
   Info.plist/CodeResources unchanged (`a40b634f…f300a` / `616b3fc6…20b`); 92-file SHA256SUMS,
   `sums_complete.sh`, `check_package.sh`, `check_kext_libraries.sh` and deep codesign verification pass.
-  U盘 tar `custom-builds/pkgroot-phase3c12-metal-metadata.tar.gz` **189,896,745 B** SHA256
-  `25aa748a9466355dc6d864be66ec15a939505d298b07531d719d9c73f05e1412`; `MANIFEST-SHA256.txt` 56 lines.
+  U盘 tar `custom-builds/pkgroot-phase3c12-metal-metadata.tar.gz` **189,896,615 B** SHA256
+  `a4f40bee597ba1b84507da54a7ca2968e273892ed185c903767c8731dd11a9a9`; `MANIFEST-SHA256.txt` 56 lines.
 - **Pending hardware validation**: candidate is built on the P3/p4c default-off kexts
   (`surface_lease=0`/`auto_release=0` by default), not the default-on `lease-default` kexts; the
   currently installed system remains `build/pkgroot-phase3c12-lease-default`. Install/reboot, confirm

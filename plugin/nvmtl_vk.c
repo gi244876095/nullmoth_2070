@@ -4468,7 +4468,7 @@ static VkDescriptorSet nvmtl_snapshot_set_md(nvk_cmdbuf *c, uint32_t which, uint
     uint32_t nw = 0;
     // d04dd86: sparse masks visit only the named bindings, preserving ascending write order. NVMTL_META_CACHE=1 gates
     // the sparse walk; default off, a null mask, or NVMTL_SNAP_WALK=0 keeps the original full linear walk.
-    const int sparse = mask && nvmtl_snap_walk_on();
+    const int sparse = mask && nvmtl_meta_cache_on() && nvmtl_snap_walk_on();
     uint64_t walk[(NVMTL_STEX_BASE + 63) / 64];
     if (sparse) {
         for (uint32_t k = 0; k < (NVMTL_STEX_BASE + 63) / 64; k++) walk[k] = mask[k];

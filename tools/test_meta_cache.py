@@ -85,9 +85,11 @@ rs = rs[:rs.index('\n@end')]
 check('NVMTLResSet direct-mapped cache is master-gated with NVMTL_RESSET_CACHE=0 fallback',
       '#define NVMTL_RESSET_DM 128' in rs and
       'on = (m && m[0] == \'1\') && !(e && e[0] == \'0\');' in rs and
-      'if (dm && _dm[nvmtl_resset_dm_slot(p)] == p)' in rs and
-      'if (nvmtl_resset_dm_on()) memset(_dm, 0, sizeof _dm);' in rs and
-      'const void *_dm[128]' in objh)
+      'if (dm && _dm && _dm[nvmtl_resset_dm_slot(p)] == p)' in rs and
+      'if (!_dm) _dm = calloc(NVMTL_RESSET_DM, sizeof *_dm);' in rs and
+      'if (_dm) memset(_dm, 0, NVMTL_RESSET_DM * sizeof *_dm);' in rs and
+      'free(_dm); _dm = NULL;' in rs and
+      'const void **_dm;' in objh and 'const void *_dm[' not in objh)
 vk_opts = section(vk, 'static int g_addr_tex_inc, g_addr_tex_verify;', 'static int nvmtl_bind_slot(')
 check('texture-address cache options require the master switch and keep both fallbacks',
       'const int meta = nvmtl_meta_cache_on();' in vk_opts and
@@ -104,7 +106,7 @@ check('address snapshot uses the cache under the master switch and keeps the old
 snap_opts = section(vk, 'static int g_snap_walk;', 'static VkDescriptorSet nvmtl_snapshot_set_md(')
 check('sparse descriptor walk is master-gated with NVMTL_SNAP_WALK=0 fallback',
       'g_snap_walk = nvmtl_meta_cache_on() && !(e && e[0] == \'0\');' in snap_opts and
-      'const int sparse = mask && nvmtl_snap_walk_on();' in vk and
+      'const int sparse = mask && nvmtl_meta_cache_on() && nvmtl_snap_walk_on();' in vk and
       'if (sparse) {\n            while (i < NVMTL_STEX_BASE' in vk)
 check('legacy sub-switches never enable features without NVMTL_META_CACHE=1',
       'on = !(e && e[0] == \'0\')' not in vk_opts and
@@ -232,7 +234,7 @@ static BOOL nvmtl_resset_arg_ok(const void *op, void *ret) { (void)op; (void)ret
 @implementation Tok @end
 static int has_dm(NVMTLResSet *s, id o) {
     const void *p = (__bridge const void *)o;
-    for (unsigned i = 0; i < 128; i++) if (s->_dm[i] == p) return 1;
+    for (unsigned i = 0; s->_dm && i < 128; i++) if (s->_dm[i] == p) return 1;
     return 0;
 }
 int main(void) { @autoreleasepool {
@@ -446,7 +448,7 @@ int main(void) {
               vf.get('validRebind') == '0' and vf.get('dirtyRebind') == '0', of)
 
     # --- sparse mask index walk (production loop head) -----------------------------------------------------------
-    walk_head = section(vk, '    const int sparse = mask && nvmtl_snap_walk_on();',
+    walk_head = section(vk, '    const int sparse = mask && nvmtl_meta_cache_on() && nvmtl_snap_walk_on();',
                         '        if (!NVMTL_E78_HAS(mask, i)) continue;') + '        if (!NVMTL_E78_HAS(mask, i)) continue;\n'
     harness = r"""
 #include <stdio.h>
@@ -454,6 +456,7 @@ int main(void) {
 #define NVMTL_STEX_BASE 193
 #define NVMTL_E78_HAS(m, i) (!(m) || (((m)[(i) >> 6] >> ((i) & 63)) & 1))
 static int walk_on;
+static int nvmtl_meta_cache_on(void) { return 1; }
 static int nvmtl_snap_walk_on(void) { return walk_on; }
 static unsigned walk(const uint64_t *mask, unsigned *out) {
     unsigned n = 0;
