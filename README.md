@@ -259,6 +259,7 @@ This fork addresses it in three layers:
 | `dev/bar1-v341-surface-guard` | P2 #815 Safari readback guard (`mach_vm_region_recurse` range checks before host import/CPU copy); always-on in the tested package, no regressions |
 | `dev/bar1-v341-metal-perf` | P3 Metal/WindowServer performance batch (`560a483`/`87f5cd9`/`d78d09d`): AIR hash reuse, WindowServer image pool, nvconv diagnostic skip; default off, single-variable validated (no regression; no clear gain) |
 | `dev/bar1-v341-metal-metadata` | P5 Metal metadata/binding cache port on the P3 base (`NVMTL_META_CACHE=1`, default off): hardware A/B median +0.84% (within noise), no clear gain or regression; not merged, kept for reference |
+| `dev/bar1-v341-flip256` | Opt-in `-nvrmflip256` boot-arg for zero-copy scan-out flip on unplaced 256 MB BAR1 (`NVRM auto-go` default stays copy path). Runtime probe and boot test on RTX 2070 256 MB: 0 refused/timeouts/late, tearing gone, IINA 60 presents/s; not merged into `main` |
 | `fork/upstream-main` | Archive of previous `main` (upstream `main`/`9b26f25` + fork README, `70ff214`); upstream sync reference |
 
 Tags: `p4c-2026-12-25` (annotated, at `90ae8d8`, earlier default-off line), `archive/main-70ff214` (previous `main`).
@@ -454,6 +455,7 @@ defaults across reboots.
 | `debug.nvrmfb_vram_ce_zero` | `0` | CE zeroing for deferred (initially-unmapped) VIDMEM grants |
 | `debug.nvaccel_vm_sysmem_fallback` | `0` | Explicit sysmem fallback; `1`/`2` are testing modes, not for daily use |
 | `debug.nvrmfb_flip_latch` | `1` | Flip latch wait mode (default behavior) |
+| `-nvrmflip256` (boot-arg) | absent | Opt-in on `dev/bar1-v341-flip256`: lets `NVRM auto-go` enable the existing zero-copy flip path on an unplaced 256 MB BAR1 (default remains copy path). On RTX 2070 256 MB: runtime probe 1229 flips/20 s with 0 refused/timeouts and tearing gone; boot test showed `nvrm-flip="on"`, IINA 60.06 presents/s (stdev 2.14 ms), 0 missed/skipped. Remove the boot-arg (or restore the previous NVRM) to return to copy path |
 | `debug.nvrm_memdiag` | absent/`0` | Diagnostic-only builds; never leave the early `memdiag=1` diagnostic NVRM installed for daily use |
 
 `surface_lease=1` alone only drops the plugin's idle family-VRAM import; actual backing release needs
