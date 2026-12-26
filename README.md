@@ -25,6 +25,7 @@ VRAM objects from kernel BAR1 mappings, and adds an opt-in lifecycle for idle su
 | Branch | Contents |
 |---|---|
 | `main` | **Validated p4c line** (formerly `dev/bar1-v341-lease-p4`; code commit `90ae8d8` + README update; source of installed `p4c` package): v3.4.1-based 3C/3D + P4 surface lease, default-off opt-in switches; P4 hardware validated 2026-12-25 |
+| `dev/bar1-v341-lease-default` | Default-on lease candidate based on `main`: `surface_lease=1` and `auto_release=1` by default, still pressure-gated by default watermarks `high=75`/`low=60` |
 | `dev/bar1-v341-lease-safe` | Installed/validated safe lease branch: v3.4.1-based 3C/3D work + safe surface-VRAM lease + `IOAccelVidMemoryList` lifetime fix (code commits through `0bc7b1c`) |
 | `dev/bar1-v341` | Earlier 3C/3D and NVRM diagnostic history (reverted early lease + memdiag diagnostics; not the safe lease tip) |
 | `dev/bar1-v341-ws-plugin` | P1 WindowServer plugin candidates: PR #795 deferred imported-page uploads (`NVMTL_WS_DEFER`) and PR #796 read-only private images (`NVMTL_WS_PRIVATE_NEW`, use `read`); default off, short hardware validation passed |
@@ -70,7 +71,7 @@ Tags: `p4c-2026-12-25` (annotated, at `90ae8d8`), `archive/main-70ff214` (previo
     non-scanout/type/idle/pending/GPU-map guards, and restore it on next import by copying the
     authoritative IOSurface pages into new VRAM through the copy engine (`nvaccel_vm_released`,
     `released_bytes`, `pagein`, `pagein_bytes`, `pagein_fail`).
-  - Plugin-side lease (`debug.nvaccel_vm_surface_lease`, default off): idle surface-VRAM wrappers drop
+  - Plugin-side lease (`debug.nvaccel_vm_surface_lease`, default 1 on `dev/bar1-v341-lease-default` / 0 on `main`; pressure-gated): idle surface-VRAM wrappers drop
     their family-VRAM import and switch to a private image; the placed alias and imported buffer are
     retired together through one deferred grace node under a single horizon (image destroyed before
     buffer), bindless descriptors are rewritten before retirement, and image attributes/refs/views are
@@ -82,7 +83,7 @@ Tags: `p4c-2026-12-25` (annotated, at `90ae8d8`), `archive/main-70ff214` (previo
     and leave a dangling entry, crashing `unwireAllVidMemory` at shutdown). `NVVidMemory` now tracks
     `fBackingReleasedWired` and restores such a VM through `allocPhysical()` directly; only a
     family-unwired/parked VM goes through `wire()`.
-- **P4 (on `main`, formerly `dev/bar1-v341-lease-p4`; default off / opt-in; final `p4c` installed and validated on hardware)**
+- **P4 (on `main`; validated on hardware as `p4c`; on `dev/bar1-v341-lease-default` the compiled defaults are `surface_lease=1` and `auto_release=1`, still gated by default high 75 / low 60 pressure watermarks)**
   - **Lease statistics/type audit**: process-local atomic counters for `attempt/ok/skip/fail`,
     `pageoff/pageoff_fail`, `relbytes`, `retire_leak`, attempt/import texture types and skip/fail
     reasons; lease=1 logs two `syslog(LOG_NOTICE)` lines (`surfvram lease stats` / `surfvram lease audit`)
@@ -98,7 +99,7 @@ Tags: `p4c-2026-12-25` (annotated, at `90ae8d8`), `archive/main-70ff214` (previo
     same data through the `nvVramPressure` platform call (`NVRM_VRAM_PRESSURE_ABI_VERSION 1`).
   - **Pressure-gated lease**: the plugin only drops idle surface imports while pressure is at/above the
     high watermark, with low-watermark hysteresis; a missing pressure sysctl keeps the pre-P4 fallback.
-  - **Opt-in auto idle-backing release**: `debug.nvaccel_vm_auto_release=0` by default; when enabled with
+  - **Auto idle-backing release**: `debug.nvaccel_vm_auto_release=1` by default on `dev/bar1-v341-lease-default` (0 on `main`); with
     `surface_lease=1`, the periodic utilization timer (5 s throttle) applies the same pressure hysteresis
     and calls the existing guarded `nvVmReclaimIdleBackings` (RM refs, pending marks, scanout, GPU map,
     family try-lock, 5 s idle threshold); next use restores through the existing CE page-in path.
@@ -183,12 +184,12 @@ Tags: `p4c-2026-12-25` (annotated, at `90ae8d8`), `archive/main-70ff214` (previo
 
 ## Switches and safety
 
-All experimental behavior is default-off and resets across reboots unless noted.
+Most experimental behavior is default-off. On `dev/bar1-v341-lease-default`, `debug.nvaccel_vm_surface_lease` and `debug.nvaccel_vm_auto_release` default to `1`, while high/low pressure watermarks stay `75`/`60` so idle reclaim only starts above 75% pressure and stops at/below 60%. Runtime sysctl changes reset to the compiled defaults across reboots.
 
 | Sysctl / mechanism | Default | Meaning |
 |---|---|---|
-| `debug.nvaccel_vm_surface_lease` | `0` | Opt-in idle surface-VRAM import lease. On P4 branches, only converts while NVRMFB pressure is at/above the high watermark (low-watermark hysteresis); only use a build from the current safe/P4 branch tip; historical 3C12 `65de8e9` before the joint grace and list fixes was unsafe. |
-| `debug.nvaccel_vm_auto_release` | `0` | P4: with `surface_lease=1`, release idle surface backings when NVRMFB pressure is above the high watermark (5 s poll/throttle, hysteresis, existing guards). |
+| `debug.nvaccel_vm_surface_lease` | `1` on `dev/bar1-v341-lease-default` (`0` on `main`) | Idle surface-VRAM import lease; only converts while NVRMFB pressure is at/above the high watermark (low-watermark hysteresis). Only use a build from the current safe/P4 branch tip; historical 3C12 `65de8e9` before the joint grace and list fixes was unsafe. |
+| `debug.nvaccel_vm_auto_release` | `1` on `dev/bar1-v341-lease-default` (`0` on `main`) | P4: with `surface_lease=1`, release idle surface backings when NVRMFB pressure is above the high watermark (5 s poll/throttle, hysteresis, existing guards). |
 | `debug.nvrmfb_vram_pressure` | read-only | P4: 0..100 pressure = max(live VIDMEM grant bytes / total VRAM, BAR1 budget occupancy). |
 | `debug.nvrmfb_vram_live_bytes` / `debug.nvrmfb_vram_total_bytes` | read-only | P4: live VIDMEM grant bytes (mapped + unmapped) and total VRAM from `VRAM,totalsize`. |
 | `debug.nvrmfb_vram_pressure_high_pct` / `..._low_pct` | `75` / `60` | P4 root-only high/low pressure watermarks (percent, clamped by consumers). |
@@ -203,8 +204,8 @@ All experimental behavior is default-off and resets across reboots unless noted.
 
 `surface_lease=1` alone only drops the plugin's idle family-VRAM import; actual backing release needs
 `debug.nvaccel_vm_reclaim_backing=1` under allocation pressure, a root manual
-`debug.nvaccel_vm_release_idle=1`, or on P4 branches `debug.nvaccel_vm_auto_release=1` with
-`surface_lease=1`. `surface_lease` does not persist across reboots. Plugin env knobs on P4 branches:
+`debug.nvaccel_vm_release_idle=1`, or `debug.nvaccel_vm_auto_release=1` with `surface_lease=1`
+(default on for `dev/bar1-v341-lease-default`, still pressure-gated at 75/60). Runtime sysctl changes do not persist across reboots. Plugin env knobs on P4 branches:
 `NVMTL_SURF_VRAM_BATCH` (default 4, 1..64), `NVMTL_SURF_VRAM_IDLE_MS` (default 4000, clamped
 100..3600000).
 
