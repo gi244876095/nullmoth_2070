@@ -256,11 +256,17 @@ knobs too).
   `sums_complete.sh`, `check_package.sh`, `check_kext_libraries.sh` and deep codesign verification pass.
   U盘 tar `custom-builds/pkgroot-phase3c12-metal-metadata.tar.gz` **189,896,615 B** SHA256
   `a4f40bee597ba1b84507da54a7ca2968e273892ed185c903767c8731dd11a9a9`; `MANIFEST-SHA256.txt` 56 lines.
-- **Pending hardware validation**: candidate is built on the P3/p4c default-off kexts
-  (`surface_lease=0`/`auto_release=0` by default), not the default-on `lease-default` kexts; the
-  currently installed system remains `build/pkgroot-phase3c12-lease-default`. Install/reboot, confirm
-  default-off baseline, then A/B `NVMTL_PROCESS_ENV=1 NVMTL_META_CACHE=1` (optionally plus
-  `NVMTL_AIR_HASH_REUSE=1`) on Geekbench Metal ×3 median and CPU/desktop workloads.
+- **Hardware validation (2026-12-25)**: installed 22:34:14, boot good 22:37:05, no new panic;
+  plugin `19c6bac5…fb1f0e`, kexts are the P3/p4c default-off builds (`surface_lease=0`/`auto_release=0`,
+  high 75 / low 60), conf 5 lines, backup `/Library/NullMoth/backup-20261225-223414.2X33s5` (contains
+  lease-default). Geekbench 6.5.0 Metal default-off baseline: 22,654 / 22,789 / 22,653 (median
+  **22,654**); `NVMTL_PROCESS_ENV=1 NVMTL_META_CACHE=1`: 22,618 / 22,844 / 22,973 (median **22,844**,
+  +190 / +0.84% vs same-boot baseline, mean +0.50%; vs P3 baseline 22,814 only +0.13%). All runs only
+  the known Face Detection `workload 303 failed validation`; `NVMTL_ADDR_TEX_VERIFY=1` reported no
+  `FAILED its check`. Conclusion: no regression, +0.84% is within run-to-run noise, no clear gain;
+  keep `NVMTL_META_CACHE` default off. The test system currently runs this default-off candidate;
+  rollback to `build/pkgroot-phase3c12-lease-default` by reinstalling that package or
+  `sudo ./uninstall.sh /Library/NullMoth/backup-20261225-223414.2X33s5`.
 
 ## Switches and safety
 
