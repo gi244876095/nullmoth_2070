@@ -571,6 +571,14 @@ static NSString *nvmtl_air_text_made(NSString *s) {
     if (s.length >= 4096) objc_setAssociatedObject(s, NVMTL_AIRTEXT_KEY, @YES, OBJC_ASSOCIATION_RETAIN);
     return s;
 }
+// d04dd86 metadata batch (NVMTL_META_CACHE=1, default off): only loader-marked immutable text may be shared across
+// functions. Default off returns NO so function AIR digests and function-constant rows stay per-function as before.
+// Self-contained env read: the host helper test compiles this block without the rest of NVMTLDevice.m.
+static BOOL nvmtl_air_analysis_cacheable(NSString *ll) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("NVMTL_META_CACHE"); on = e && e[0] == '1'; }
+    return on && ll.length >= 4096 && objc_getAssociatedObject(ll, NVMTL_AIRTEXT_KEY) != nil;
+}
 // NVMTL_AIR_HASH_REUSE=1 (P3, default off): linker/lowerer return fresh AIR bytes. Copy them into a marked immutable
 // text just like decoded AIR, so repeated dispatches reuse the retained digest/flags and function analyses instead of
 // rehashing the whole linked module. Kept off by default for single-variable A/B on this fork.
@@ -3009,8 +3017,12 @@ BOOL nvmtl_air_reads_function_table(NSString *air)
                   @"!\"air.visible_function_table\"",
                   @"!\"air.intersection_function_table\""];
     });
+    // d04dd86: every ASCII form carries this suffix, and plain literal searches skip ICU-backed matching. Gated by
+    // NVMTL_META_CACHE=1; default off keeps the original searches and order.
+    const BOOL meta = nvmtl_meta_cache_on();
+    if (meta && [air rangeOfString:@"_function_table" options:NSLiteralSearch].location == NSNotFound) return NO;
     for (NSString *f in forms)
-        if ([air rangeOfString:f].location != NSNotFound) return YES;
+        if ([air rangeOfString:f options:(meta ? NSLiteralSearch : 0)].location != NSNotFound) return YES;
     return NO;
 }
 

@@ -405,8 +405,27 @@ static NSMutableSet *nvmtl_identity_set(NSUInteger cap) {
 // _mru: objects added lately, each in the set until it is removed (the set retains it, so its address cannot be reused
 // while it is listed). Encoders add the same few buffers, pipelines and samplers draw after draw (Apple's GL rebinds its
 // vertex, index and uniform buffers for every draw), and a hit skips the set's hash lookup.
+// The direct-mapped cache also contains only retained members. Invalidate it on
+// removal, clear and transfer; collisions fall through to the identity set.
+// d04dd86 batch: every use is gated by NVMTL_META_CACHE=1; NVMTL_RESSET_CACHE=0 keeps only the original MRU.
+#define NVMTL_RESSET_DM 128   /* must match NVMTLResSet->_dm in NVMTLObjects.h */
+static int nvmtl_resset_dm_on(void)
+{
+    static int on = -1; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const char *m = getenv("NVMTL_META_CACHE");
+        const char *e = getenv("NVMTL_RESSET_CACHE");
+        on = (m && m[0] == '1') && !(e && e[0] == '0');
+    });
+    return on;
+}
+static inline unsigned nvmtl_resset_dm_slot(const void *p)
+{ return (unsigned)((((uint64_t)(uintptr_t)p >> 4) * 0x9E3779B97F4A7C15ull) >> 57) & (NVMTL_RESSET_DM - 1); }
+_Static_assert(NVMTL_RESSET_DM == 128, "nvmtl_resset_dm_slot keeps 7 bits");
 - (void)addObject:(__unsafe_unretained id)o { if (!o) return; const void *p = (__bridge const void *)o; os_unfair_lock_lock(&_lk);
     for (unsigned k = 0; k < 8; k++) if (_mru[k] == p) { os_unfair_lock_unlock(&_lk); return; }
+    const int dm = nvmtl_resset_dm_on();
+    if (dm && _dm[nvmtl_resset_dm_slot(p)] == p) { os_unfair_lock_unlock(&_lk); return; }
     // Not one of the recent members: check the argument before it is hashed, outside the lock (see the guard above).
     os_unfair_lock_unlock(&_lk);
     if (!nvmtl_resset_arg_ok(p, __builtin_return_address(0))) return;
@@ -421,17 +440,22 @@ static NSMutableSet *nvmtl_identity_set(NSUInteger cap) {
     if (!had) { [_s addObject:o]; member = o; }
     // An equal object need not be the object retained by NSMutableSet. Cache only the retained member's address.
     _mru[_mruNext++ & 7] = (__bridge const void *)member;
+    if (dm) _dm[nvmtl_resset_dm_slot((__bridge const void *)member)] = (__bridge const void *)member;
     os_unfair_lock_unlock(&_lk); if (!had) nvmtl_resref(o, 1); }
 - (void)removeObject:(id)o { if (!o) return; os_unfair_lock_lock(&_lk); id member = [_s member:o];
     if (member) [_s removeObject:member];
     for (unsigned k = 0; k < 8; k++) if (_mru[k] == (__bridge const void *)member) _mru[k] = NULL;
+    if (member && nvmtl_resset_dm_on() && _dm[nvmtl_resset_dm_slot((__bridge const void *)member)] == (__bridge const void *)member)
+        _dm[nvmtl_resset_dm_slot((__bridge const void *)member)] = NULL;
     os_unfair_lock_unlock(&_lk); if (member) nvmtl_resref(member, -1); }
 // Clearing, copying and sealing never go through -allObjects. That array is autoreleased into the CALLER's pool, and
 // these run on the app's own commit thread: Geekbench 7 never drains that pool, so every resource a command buffer had
 // ever touched stayed alive, and Super Resolution filled VRAM with 9 MB MPS buffers until allocations were refused.
 // The sets below are owned (+1) and released at the end of scope.
 - (void)removeAllObjects { NSMutableSet *fresh = nvmtl_identity_set(0), *old;
-    os_unfair_lock_lock(&_lk); old = _s; _s = fresh; memset(_mru, 0, sizeof _mru); os_unfair_lock_unlock(&_lk);
+    os_unfair_lock_lock(&_lk); old = _s; _s = fresh; memset(_mru, 0, sizeof _mru);
+    if (nvmtl_resset_dm_on()) memset(_dm, 0, sizeof _dm);
+    os_unfair_lock_unlock(&_lk);
     for (id o in old) nvmtl_resref(o, -1); }
 - (id)copyWithZone:(NSZone *)z { atomic_fetch_add(&gRes2Tick, 1);
     NVMTLResSet *c = [NVMTLResSet new];
@@ -446,7 +470,9 @@ static NSMutableSet *nvmtl_identity_set(NSUInteger cap) {
 // new owner, so each resource's residency count is unchanged; the new set's -dealloc gives it back.
 - (NVMTLResSet *)nvmtlTakeAll { atomic_fetch_add(&gRes2Tick, 1);
     NVMTLResSet *taken = [NVMTLResSet new]; NSMutableSet *empty = taken->_s;
-    os_unfair_lock_lock(&_lk); taken->_s = _s; _s = empty; memset(_mru, 0, sizeof _mru); os_unfair_lock_unlock(&_lk);
+    os_unfair_lock_lock(&_lk); taken->_s = _s; _s = empty; memset(_mru, 0, sizeof _mru);
+    if (nvmtl_resset_dm_on()) memset(_dm, 0, sizeof _dm);
+    os_unfair_lock_unlock(&_lk);
     return taken; }
 - (void)dealloc { for (id o in _s) nvmtl_resref(o, -1); }
 @end
@@ -1221,15 +1247,24 @@ uint32_t nvmtl_function_spv_fnv(id f)
 uint64_t nvmtl_function_air_key(id f)
 {
     if (![f isKindOfClass:[NVMTLFunction class]]) return 0;
-    NVMTLFunction *fn = f; static char kKey;
+    NVMTLFunction *fn = f; static char kKey, kTextKey;
     NSNumber *h = objc_getAssociatedObject(fn, &kKey);
     if (h) return h.unsignedLongLongValue;
+    // d04dd86: functions from one module share its digest. Only loader-marked immutable AIR text may be shared, and
+    // nvmtl_air_analysis_cacheable requires NVMTL_META_CACHE=1. Default off keeps the per-function digest below.
+    NSString *air = fn->_air;
+    const BOOL onText = nvmtl_air_analysis_cacheable(air);
+    if (onText && (h = objc_getAssociatedObject(air, &kTextKey))) {
+        objc_setAssociatedObject(fn, &kKey, h, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return h.unsignedLongLongValue;
+    }
     uint64_t v = 0;
-    if (fn->_air.length) {
-        const char *s = fn->_air.UTF8String; unsigned char dg[CC_SHA256_DIGEST_LENGTH];
+    if (air.length) {
+        const char *s = air.UTF8String; unsigned char dg[CC_SHA256_DIGEST_LENGTH];
         CC_SHA256(s, (CC_LONG)strlen(s), dg);
         for (int i = 0; i < 8; i++) v = (v << 8) | dg[i];
     }
+    if (onText) objc_setAssociatedObject(air, &kTextKey, @(v), OBJC_ASSOCIATION_RETAIN);
     objc_setAssociatedObject(fn, &kKey, @(v), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return v;
 }
@@ -1401,8 +1436,12 @@ static void nvmtl_census(const char *what, uint32_t w, uint32_t h, int surf) {
 }
 static void nvmtl_frame_dump(const char *tag, const void *base, size_t row, uint32_t w, uint32_t h);
 static void nvmtl_surface_cpu_dump(NVMTLTexture *rt) {
+    // d04dd86: plain textures have no surface to dump and the diagnostic poll needs only an approximate clock.
+    // NVMTL_META_CACHE=1 only; default off keeps the original clock and test order.
+    const int meta = nvmtl_meta_cache_on();
+    if (meta && (!rt || !rt->_surf)) return;
     static uint64_t next; static int on;
-    uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+    uint64_t now = clock_gettime_nsec_np(meta ? CLOCK_UPTIME_RAW_APPROX : CLOCK_MONOTONIC_RAW);
     if (now >= next) { next = now + 250000000ull; on = access(NVMTL_DEVTMP("/tmp/nvmtl-dump-request"), F_OK) == 0; }
     if (!on || !rt || !rt->_surf || IOSurfaceGetBytesPerElement(rt->_surf) != 4 || IOSurfaceGetPlaneCount(rt->_surf) > 1) return;
     if (IOSurfaceLock(rt->_surf, kIOSurfaceLockReadOnly, NULL) != kIOReturnSuccess) { static int said; if (!said++) nvlog("G16 cpu dump: IOSurfaceLock failed"); return; }
@@ -2283,7 +2322,21 @@ static uint32_t nvmtl_tex_attach_vkfmt(NVMTLTexture *t, int *a8) {
     if (tt == MTLTextureTypeTextureBuffer || [self nvi]->mtl_type == 9)
         return tt == MTLTextureTypeTextureBuffer && [self nvi]->mtl_type == 9 ? nvmtl_texbuf_view(self, f) : nil;
     if (tt == MTLTextureType3D && [self nvi]->mtl_type == 7 && !slices.location) slices = NSMakeRange(0, 1);
-    if (((tt == MTLTextureType1D || tt == MTLTextureType1DArray) && [self nvi]->mtl_type != (uint32_t)tt) || (tt == MTLTextureType2DMultisample && ([self nvi]->mtl_type != 4 && [self nvi]->mtl_type != 8)) || (tt == MTLTextureType2DMultisampleArray && [self nvi]->mtl_type != 8) || (([self nvi]->mtl_type == 4 || [self nvi]->mtl_type == 8) && tt != MTLTextureType2DMultisample && tt != MTLTextureType2DMultisampleArray) || (tt == MTLTextureType3D && [self nvi]->mtl_type != 7)) { nvlog("newTextureView: textureType %lu of a %u-typed texture — not carried", (unsigned long)tt, [self nvi]->mtl_type); return nil; }
+    // d04dd86: a Vulkan 1D image supports both Metal 1D view types; non-array views select exactly one slice.
+    // NVMTL_META_CACHE=1 only; default off keeps the original strict mtl_type == tt check.
+    const BOOL viewBad = nvmtl_meta_cache_on()
+        ? (((tt == MTLTextureType1D || tt == MTLTextureType1DArray) &&
+            ([self nvi]->mtl_type > 1 || (tt == MTLTextureType1D && slices.length != 1))) ||
+           (tt == MTLTextureType2DMultisample && ([self nvi]->mtl_type != 4 && [self nvi]->mtl_type != 8)) ||
+           (tt == MTLTextureType2DMultisampleArray && [self nvi]->mtl_type != 8) ||
+           (([self nvi]->mtl_type == 4 || [self nvi]->mtl_type == 8) && tt != MTLTextureType2DMultisample && tt != MTLTextureType2DMultisampleArray) ||
+           (tt == MTLTextureType3D && [self nvi]->mtl_type != 7))
+        : (((tt == MTLTextureType1D || tt == MTLTextureType1DArray) && [self nvi]->mtl_type != (uint32_t)tt) ||
+           (tt == MTLTextureType2DMultisample && ([self nvi]->mtl_type != 4 && [self nvi]->mtl_type != 8)) ||
+           (tt == MTLTextureType2DMultisampleArray && [self nvi]->mtl_type != 8) ||
+           (([self nvi]->mtl_type == 4 || [self nvi]->mtl_type == 8) && tt != MTLTextureType2DMultisample && tt != MTLTextureType2DMultisampleArray) ||
+           (tt == MTLTextureType3D && [self nvi]->mtl_type != 7));
+    if (viewBad) { nvlog("newTextureView: textureType %lu of a %u-typed texture — not carried", (unsigned long)tt, [self nvi]->mtl_type); return nil; }
     NVMTLTexture *v = [NVMTLTexture new];
     { NVMTLTexture *vp_ = _parent ? _parent : self; __atomic_fetch_add(&vp_->_nviews, 1, __ATOMIC_ACQ_REL); }  v->_parent = _parent ? _parent : self; v->_usage = [self usage];  v->_q = _q; v->_fmt = f; v->_surf = _surf; v->_plane = _plane; v->_mips = (uint32_t)levels.length;
     v->_viewParent = self; v->_relativeLevel = (uint32_t)levels.location; v->_relativeSlice = (uint32_t)slices.location;
@@ -2551,6 +2604,37 @@ static NSDictionary *nvmtl_ci_stitch_entry(NVMTLFunction *fn)
         return found;
     }
 }
+// d04dd86: MTL_FC_INIT rows extracted once per marked immutable module text (NVMTL_META_CACHE=1). The returned
+// dictionaries are shared and must be treated as immutable. Default off callers skip this helper and keep their
+// original per-function regex path.
+static NSArray *nvmtl_air_fc_rows(NSString *air, NSUInteger *rows)
+{
+    static NSRegularExpression *row, *any; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        row = [NSRegularExpression regularExpressionWithPattern:@"^![0-9]+ = !\\{[^\\n]*\\.MTL_FC_INIT_[^\\n]*, !\"([^\"]+)\", !\"([^\"]+)\", i32 ([0-9]+), i1 (true|false)\\}$" options:NSRegularExpressionAnchorsMatchLines error:NULL];
+        any = [NSRegularExpression regularExpressionWithPattern:@"^![0-9]+ = !\\{[^\\n]*\\.MTL_FC_INIT_" options:NSRegularExpressionAnchorsMatchLines error:NULL];
+    });
+    if (rows) *rows = 0;
+    if (!air.length) return @[];
+    static char kMemo;
+    const BOOL onText = nvmtl_air_analysis_cacheable(air);
+    if (onText) {
+        NSArray *memo = objc_getAssociatedObject(air, &kMemo);
+        if (memo.count == 2) { if (rows) *rows = [memo[1] unsignedIntegerValue]; return memo[0]; }
+    }
+    NSMutableArray *out = [NSMutableArray new];
+    NSRange all = NSMakeRange(0, air.length);
+    const NSUInteger nrows = [any numberOfMatchesInString:air options:0 range:all];
+    if (rows) *rows = nrows;
+    for (NSTextCheckingResult *r in [row matchesInString:air options:0 range:all])
+        [out addObject:@{ @"type": [air substringWithRange:[r rangeAtIndex:1]], @"name": [air substringWithRange:[r rangeAtIndex:2]],
+                          @"index": @([[air substringWithRange:[r rangeAtIndex:3]] longLongValue]),
+                          @"required": @([[air substringWithRange:[r rangeAtIndex:4]] isEqualToString:@"true"]) }];
+    NSArray *answer = [out copy];
+    if (onText) objc_setAssociatedObject(air, &kMemo, @[answer, @(nrows)], OBJC_ASSOCIATION_RETAIN);
+    return answer;
+}
+
 @implementation NVMTLFunction
 - (NSDictionary<NSString *, MTLFunctionConstant *> *)functionConstantsDictionary {
     static char key;
@@ -2568,18 +2652,33 @@ static NSDictionary *nvmtl_ci_stitch_entry(NVMTLFunction *fn)
             row = [NSRegularExpression regularExpressionWithPattern:@"^![0-9]+ = !\\{[^\\n]*\\.MTL_FC_INIT_[^\\n]*, !\"([^\"]+)\", !\"([^\"]+)\", i32 ([0-9]+), i1 (true|false)\\}$" options:NSRegularExpressionAnchorsMatchLines error:NULL];
             any = [NSRegularExpression regularExpressionWithPattern:@"^![0-9]+ = !\\{[^\\n]*\\.MTL_FC_INIT_" options:NSRegularExpressionAnchorsMatchLines error:NULL];
         });
-        NSRange all = NSMakeRange(0, _air.length);
-        NSArray<NSTextCheckingResult *> *ms = [row matchesInString:_air options:0 range:all];
-        NSUInteger rows = [any numberOfMatchesInString:_air options:0 range:all];
-        if (rows != ms.count) { static int said; if (!said++) nvlog("functionConstantsDictionary: \"%s\" has %lu MTL_FC_INIT rows, %lu in the measured shape - the AIR row moved; the rest are NOT answered (said once)", _fname.UTF8String ?: "?", (unsigned long)rows, (unsigned long)ms.count); }
-        for (NSTextCheckingResult *r in ms) {
-            NSString *ty = [_air substringWithRange:[r rangeAtIndex:1]], *nm = [_air substringWithRange:[r rangeAtIndex:2]];
-            NSUInteger ix = (NSUInteger)[[_air substringWithRange:[r rangeAtIndex:3]] longLongValue];
-            BOOL req = [[_air substringWithRange:[r rangeAtIndex:4]] isEqualToString:@"true"];
-            MTLDataType dt = nvmtl_air_fc_type(ty);
-            if (dt == MTLDataTypeNone) { static int said; if (!said++) nvlog("functionConstantsDictionary: AIR type \"%s\" (constant %s) has no MTLDataType mapping - answered as None (said once)", ty.UTF8String, nm.UTF8String); }
-            id c = [(id<NVMTLFunctionConstantInit>)[ci alloc] initWithName:nm type:(NSUInteger)dt index:ix required:req];
-            if (c) d[nm] = c;
+        if (nvmtl_meta_cache_on()) {
+            NSUInteger rows = 0;
+            NSArray *fr = nvmtl_air_fc_rows(_air, &rows);
+            if (rows != fr.count) { static int said; if (!said++) nvlog("functionConstantsDictionary: \"%s\" has %lu MTL_FC_INIT rows, %lu in the measured shape - the AIR row moved; the rest are NOT answered (said once)", _fname.UTF8String ?: "?", (unsigned long)rows, (unsigned long)fr.count); }
+            for (NSDictionary *rr in fr) {
+                NSString *ty = rr[@"type"], *nm = rr[@"name"];
+                NSUInteger ix = [rr[@"index"] unsignedIntegerValue];
+                BOOL req = [rr[@"required"] boolValue];
+                MTLDataType dt = nvmtl_air_fc_type(ty);
+                if (dt == MTLDataTypeNone) { static int said; if (!said++) nvlog("functionConstantsDictionary: AIR type \"%s\" (constant %s) has no MTLDataType mapping - answered as None (said once)", ty.UTF8String, nm.UTF8String); }
+                id c = [(id<NVMTLFunctionConstantInit>)[ci alloc] initWithName:nm type:(NSUInteger)dt index:ix required:req];
+                if (c) d[nm] = c;
+            }
+        } else {
+            NSRange all = NSMakeRange(0, _air.length);
+            NSArray<NSTextCheckingResult *> *ms = [row matchesInString:_air options:0 range:all];
+            NSUInteger rows = [any numberOfMatchesInString:_air options:0 range:all];
+            if (rows != ms.count) { static int said; if (!said++) nvlog("functionConstantsDictionary: \"%s\" has %lu MTL_FC_INIT rows, %lu in the measured shape - the AIR row moved; the rest are NOT answered (said once)", _fname.UTF8String ?: "?", (unsigned long)rows, (unsigned long)ms.count); }
+            for (NSTextCheckingResult *r in ms) {
+                NSString *ty = [_air substringWithRange:[r rangeAtIndex:1]], *nm = [_air substringWithRange:[r rangeAtIndex:2]];
+                NSUInteger ix = (NSUInteger)[[_air substringWithRange:[r rangeAtIndex:3]] longLongValue];
+                BOOL req = [[_air substringWithRange:[r rangeAtIndex:4]] isEqualToString:@"true"];
+                MTLDataType dt = nvmtl_air_fc_type(ty);
+                if (dt == MTLDataTypeNone) { static int said; if (!said++) nvlog("functionConstantsDictionary: AIR type \"%s\" (constant %s) has no MTLDataType mapping - answered as None (said once)", ty.UTF8String, nm.UTF8String); }
+                id c = [(id<NVMTLFunctionConstantInit>)[ci alloc] initWithName:nm type:(NSUInteger)dt index:ix required:req];
+                if (c) d[nm] = c;
+            }
         }
     }
     NSDictionary *out = [d copy];
@@ -3231,10 +3330,14 @@ static size_t nvmtl_fc_width(NSUInteger dataType)
     if(named.count) {
         NSString *air=_airs[name];
         if(!air){if(error)*error=[NSError errorWithDomain:@"NVMTL" code:4 userInfo:@{NSLocalizedDescriptionKey:@"named constants require retained AIR"}];return nil;}
-        NSRegularExpression *re=[NSRegularExpression regularExpressionWithPattern:@"^![0-9]+ = !\\{[^\\n]*\\.MTL_FC_INIT_[^\\n]*, !\"[^\"]+\", !\"([^\"]+)\", i32 ([0-9]+), i1 (?:true|false)\\}$" options:NSRegularExpressionAnchorsMatchLines error:NULL];
         NSMutableDictionary *indices=[NSMutableDictionary new];
-        for(NSTextCheckingResult *m in [re matchesInString:air options:0 range:NSMakeRange(0,air.length)])
-            indices[[air substringWithRange:[m rangeAtIndex:1]]]=@([[air substringWithRange:[m rangeAtIndex:2]] longLongValue]);
+        if (nvmtl_meta_cache_on()) {
+            for (NSDictionary *r in nvmtl_air_fc_rows(air, NULL)) indices[r[@"name"]] = r[@"index"];
+        } else {
+            NSRegularExpression *re=[NSRegularExpression regularExpressionWithPattern:@"^![0-9]+ = !\\{[^\\n]*\\.MTL_FC_INIT_[^\\n]*, !\"[^\"]+\", !\"([^\"]+)\", i32 ([0-9]+), i1 (?:true|false)\\}$" options:NSRegularExpressionAnchorsMatchLines error:NULL];
+            for(NSTextCheckingResult *m in [re matchesInString:air options:0 range:NSMakeRange(0,air.length)])
+                indices[[air substringWithRange:[m rangeAtIndex:1]]]=@([[air substringWithRange:[m rangeAtIndex:2]] longLongValue]);
+        }
         MTLFunctionConstantValues *merged=NVMTL_SINCE(10.12, MTLFunctionConstantValues *, [MTLFunctionConstantValues new], nil);
         NSUInteger applied=0;
         for(id v in named) {
@@ -4911,6 +5014,9 @@ static NVMTLBuffer *nvmtl_bytes_ring(NVMTLCommandBuffer *cb, NSUInteger len, siz
     [self nvmtlCloseVisibility];
     if (_begun) nvmtl_vk_cmd_end_render(&_cb->_c);
     nvmtl_hz_encoder_end(&_cb->_c);
+    // d04dd86: most encoders record no visibility results and need no grouping storage. NVMTL_META_CACHE=1 only;
+    // default off keeps the original unconditional allocation and loop.
+    if (!nvmtl_meta_cache_on() || _visRecords.count) {
     NSMutableDictionary *groups = [NSMutableDictionary new];
     BOOL needScratch = NO;
     for (NSArray *record in _visRecords) {
@@ -4949,6 +5055,7 @@ static NVMTLBuffer *nvmtl_bytes_ring(NVMTLCommandBuffer *cb, NSUInteger len, siz
         if (queries.count > 1 && nvmtl_vk_cmd_sum_occlusion(&_cb->_c, &scratch->_b, first,
                                                           (uint32_t)queries.count, &_visBuf->_b, offset))
             [self nvmtlVisibilityError:[NSString stringWithFormat:@"visibility: accumulation failed at offset %zu", offset]];
+    }
     }
     _visRecords = nil;
     if (_begun) return;

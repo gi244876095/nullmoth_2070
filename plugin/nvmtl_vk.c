@@ -3101,6 +3101,8 @@ typedef struct { void *mem; uint64_t lo, hi; uint8_t w, src, skip; } hz_ent;   /
 typedef struct { nvmtl_slot s[2][NVMTL_NBIND];
                  uint8_t dirty[2]; VkDescriptorSet last[2]; unsigned last_idx[2]; uint32_t last_hi[2]; uint64_t lastw[2][4];
                  uint64_t chg[2][4]; uint64_t texgen[2]; const void *emb_fn[2]; uint64_t emb_gen[2]; uint32_t emb_n[2];
+                 uint64_t address_tex[2][NVMTL_NTEX]; uint8_t address_tex_valid[2];
+                 uint64_t address_tex_dirty[2][(NVMTL_NTEX + 63) / 64];   /* entries of a valid address_tex whose slot changed since */
                  uint64_t emb_key[2][NVMTL_EMB_KEYMAX];
                  uint32_t lastdyn[2]; void *lasttab[2];
                  uint64_t lasttb[2][4];   /* the texel-buffer mask the last set was written with */
@@ -3825,6 +3827,30 @@ static void nvmtl_vk_bindless_drop_now(uint32_t slot)
 
 int nvmtl_vk_bind_buffer_offset(nvk_cmdbuf *c, uint32_t set, uint32_t index, size_t offset);
 
+// d04dd86: each texture change dirties its own cached address entry; buffer-only changes leave the entries intact.
+// Every snapshot still copies the cached texture array into its own GPU table page. NVMTL_META_CACHE=1 is required:
+// default off keeps the old uncached per-snapshot loop. With the master on, NVMTL_ADDR_TEX_INC=0 falls back to a
+// full rebuild after any texture change and NVMTL_ADDR_TEX_VERIFY=1 compares incremental entries with the slots.
+static int g_addr_tex_inc, g_addr_tex_verify;
+static pthread_once_t g_addr_tex_once = PTHREAD_ONCE_INIT;
+static void nvmtl_addr_tex_options(void)
+{
+    const char *inc = getenv("NVMTL_ADDR_TEX_INC"), *verify = getenv("NVMTL_ADDR_TEX_VERIFY");
+    const int meta = nvmtl_meta_cache_on();
+    g_addr_tex_inc = meta && !(inc && inc[0] == '0');
+    g_addr_tex_verify = meta && verify && verify[0] == '1';
+}
+static int nvmtl_addr_tex_inc_on(void)
+{
+    pthread_once(&g_addr_tex_once, nvmtl_addr_tex_options);
+    return g_addr_tex_inc;
+}
+static int nvmtl_addr_tex_verify_on(void)
+{
+    pthread_once(&g_addr_tex_once, nvmtl_addr_tex_options);
+    return g_addr_tex_verify;
+}
+
 static int nvmtl_bind_slot(nvk_cmdbuf *c, uint32_t set, uint32_t binding, uint8_t kind, void *h, size_t off)
 {
     if (set > 1 || binding >= NVMTL_NBIND) return -1;
@@ -3847,6 +3873,11 @@ static int nvmtl_bind_slot(nvk_cmdbuf *c, uint32_t set, uint32_t binding, uint8_
         t->dirty[set] = 1;
         t->chg[set][binding >> 6] |= 1ull << (binding & 63);
         if (kind != NVMTL_SLOT_BUF || sl->kind != NVMTL_SLOT_BUF) t->texgen[set]++;
+        if (nvmtl_meta_cache_on() && binding >= NVMTL_NBUF && binding < NVMTL_NBUF + NVMTL_NTEX) {
+            const uint32_t k = binding - NVMTL_NBUF;
+            if (nvmtl_addr_tex_inc_on()) t->address_tex_dirty[set][k >> 6] |= 1ull << (k & 63);
+            else t->address_tex_valid[set] = 0;
+        }
     }
     if (sl->kind != kind || sl->h != h) nvmtl_hz_slot_bound(c, t, set, binding, kind, h);   // hazard keys change only with the handle
     sl->kind = kind; sl->h = h; sl->off = off;
@@ -4222,9 +4253,45 @@ static int nvmtl_address_snapshot(nvk_cmdbuf *c, uint32_t which, VkDescriptorBuf
     if (!self) nvlog("address table: page has no device address - array_ref<void> arguments will read 0");
     else self += slot * NVMTL_TABLE_BYTES;
     for (unsigned i = 0; i < NVMTL_NBUF; ++i) addresses[NVMTL_NBUF + i] = self ? self + i * sizeof(uint64_t) : 0;
-    for (unsigned i = 0; i < NVMTL_NTEX; ++i) {
-        const nvmtl_slot *s = t ? &t->s[which][NVMTL_NBUF + i] : NULL;
-        addresses[2 * NVMTL_NBUF + i] = (s && s->kind == NVMTL_SLOT_TEX && s->h) ? (uint64_t)s->size : 0;
+    if (nvmtl_meta_cache_on()) {
+        // d04dd86: a changed slot marks its entry (nvmtl_addr_tex_inc_on); only marked entries are recomputed here,
+        // after nvmtl_vk_bind_texture_view has written their size. The cached array feeds each snapshot's page.
+        if (t) {
+            if (!t->address_tex_valid[which]) {
+                for (unsigned i = 0; i < NVMTL_NTEX; ++i) {
+                    const nvmtl_slot *s = &t->s[which][NVMTL_NBUF + i];
+                    t->address_tex[which][i] = s->kind == NVMTL_SLOT_TEX && s->h ? (uint64_t)s->size : 0;
+                }
+                t->address_tex_valid[which] = 1;
+                memset(t->address_tex_dirty[which], 0, sizeof t->address_tex_dirty[which]);
+            } else {
+                for (unsigned w = 0; w < (NVMTL_NTEX + 63) / 64; w++) {
+                    for (uint64_t bits = t->address_tex_dirty[which][w]; bits; bits &= bits - 1) {
+                        const unsigned i = w * 64 + (unsigned)__builtin_ctzll(bits);
+                        if (i >= NVMTL_NTEX) break;
+                        const nvmtl_slot *s = &t->s[which][NVMTL_NBUF + i];
+                        t->address_tex[which][i] = s->kind == NVMTL_SLOT_TEX && s->h ? (uint64_t)s->size : 0;
+                    }
+                    t->address_tex_dirty[which][w] = 0;
+                }
+                if (nvmtl_addr_tex_verify_on()) {
+                    static _Atomic unsigned said;
+                    for (unsigned i = 0; i < NVMTL_NTEX; ++i) {
+                        const nvmtl_slot *s = &t->s[which][NVMTL_NBUF + i];
+                        const uint64_t want = s->kind == NVMTL_SLOT_TEX && s->h ? (uint64_t)s->size : 0;
+                        if (t->address_tex[which][i] != want && atomic_fetch_add(&said, 1) < 16)
+                            nvlog("vk: address-table texture entry %u of set %u FAILED its check: cached %llu, slot says %llu", i, which,
+                                  (unsigned long long)t->address_tex[which][i], (unsigned long long)want);
+                    }
+                }
+            }
+            memcpy(addresses + 2 * NVMTL_NBUF, t->address_tex[which], sizeof t->address_tex[which]);
+        } else memset(addresses + 2 * NVMTL_NBUF, 0, NVMTL_NTEX * sizeof(uint64_t));
+    } else {
+        for (unsigned i = 0; i < NVMTL_NTEX; ++i) {
+            const nvmtl_slot *s = t ? &t->s[which][NVMTL_NBUF + i] : NULL;
+            addresses[2 * NVMTL_NBUF + i] = (s && s->kind == NVMTL_SLOT_TEX && s->h) ? (uint64_t)s->size : 0;
+        }
     }
     *out = (VkDescriptorBufferInfo){ page->buffer.buf, slot * NVMTL_TABLE_BYTES, NVMTL_TABLE_BYTES };
     c->address_count++;
@@ -4295,6 +4362,18 @@ static VkDescriptorSet nvmtl_snapshot_set_md(nvk_cmdbuf *c, uint32_t which, uint
 static VkDescriptorSet nvmtl_snapshot_set_m(nvk_cmdbuf *c, uint32_t which, uint32_t stex_hi, const uint64_t *mask, const uint64_t *tb)
 { return nvmtl_snapshot_set_md(c, which, stex_hi, mask, tb, VK_NULL_HANDLE, NULL, NULL); }
 #define NVMTL_COPY_HAS(m, i) ((m) && (((m)[(i) >> 6] >> ((i) & 63)) & 1))
+static int g_snap_walk;
+static pthread_once_t g_snap_walk_once = PTHREAD_ONCE_INIT;
+static void nvmtl_snap_walk_options(void)
+{
+    const char *e = getenv("NVMTL_SNAP_WALK");
+    g_snap_walk = nvmtl_meta_cache_on() && !(e && e[0] == '0');
+}
+static int nvmtl_snap_walk_on(void)
+{
+    pthread_once(&g_snap_walk_once, nvmtl_snap_walk_options);
+    return g_snap_walk;
+}
 static VkDescriptorSet nvmtl_snapshot_set_md(nvk_cmdbuf *c, uint32_t which, uint32_t stex_hi, const uint64_t *mask, const uint64_t *tb,
                                              VkDescriptorSet from, const uint64_t *copym, const VkDescriptorBufferInfo *uniform)
 {
@@ -4387,7 +4466,20 @@ static VkDescriptorSet nvmtl_snapshot_set_md(nvk_cmdbuf *c, uint32_t which, uint
     VkDescriptorImageInfo  dummyS = { g_dummySampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED };
     nvmtl_bindtable *t = (nvmtl_bindtable *)c->table;
     uint32_t nw = 0;
-    for (uint32_t i = 0; i < NVMTL_STEX_BASE; i++) {
+    // d04dd86: sparse masks visit only the named bindings, preserving ascending write order. NVMTL_META_CACHE=1 gates
+    // the sparse walk; default off, a null mask, or NVMTL_SNAP_WALK=0 keeps the original full linear walk.
+    const int sparse = mask && nvmtl_snap_walk_on();
+    uint64_t walk[(NVMTL_STEX_BASE + 63) / 64];
+    if (sparse) {
+        for (uint32_t k = 0; k < (NVMTL_STEX_BASE + 63) / 64; k++) walk[k] = mask[k];
+        if (NVMTL_STEX_BASE & 63) walk[NVMTL_STEX_BASE >> 6] &= (1ull << (NVMTL_STEX_BASE & 63)) - 1;
+    }
+    for (uint32_t i = 0; ; i++) {
+        if (sparse) {
+            while (i < NVMTL_STEX_BASE && !(walk[i >> 6] >> (i & 63))) i = (i + 64u) & ~63u;
+            if (i >= NVMTL_STEX_BASE) break;
+            i += (uint32_t)__builtin_ctzll(walk[i >> 6] >> (i & 63));
+        } else if (i >= NVMTL_STEX_BASE) break;
         if (!NVMTL_E78_HAS(mask, i)) continue;
         VkDescriptorType ty = binding_type(i);
         const nvmtl_slot *sl = nvmtl_slot_checked(t ? &t->s[which][i] : NULL, which, i);

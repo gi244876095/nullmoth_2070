@@ -47,6 +47,14 @@ static void nvmtl_conf_settle(void);
 static __thread int g_app_edit_last;
 // Marks a pipeline state whose module carried the kernel edit, so a variant later built for it can say what it did.
 static char g_app_edit_ps_key;
+// NVMTL_META_CACHE=1 (candidate, default off): enable the ported d04dd86 Metal metadata/binding cache batch.
+// Per-feature fallbacks (NVMTL_RESSET_CACHE=0, NVMTL_ADDR_TEX_INC=0, NVMTL_SNAP_WALK=0) only apply when this is on.
+static inline int nvmtl_meta_cache_on(void)
+{
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("NVMTL_META_CACHE"); on = e && e[0] == '1'; }
+    return on;
+}
 #include <CommonCrypto/CommonDigest.h>
 #include <sys/sysctl.h>
 #import <libproc.h>
@@ -1914,6 +1922,20 @@ static void nvmtl_surface_vram_watch(NVMTLTexture *t)
     os_unfair_lock_unlock(&gSurfVramLock);
     nvmtl_sv_arm(atomic_load_explicit(&gSvLeaseWasOn, memory_order_relaxed) ? NVMTL_SV_POLL_ON_NS : NVMTL_SV_POLL_OFF_NS);
 }
+// A family VRAM validity tag covers all visible surface pixels. A partial
+// wrapper must use private backing so its upload cannot publish stale pixels
+// outside its own region as current. Row padding need not be covered.
+// NVMTL_META_CACHE=1 only; default off keeps the old alias decision.
+static int nvmtl_surf_wrap_whole(IOSurfaceRef surf, uint32_t w, uint32_t h, uint32_t bpp)
+{
+    const size_t width = IOSurfaceGetWidth(surf);
+    const size_t ew = IOSurfaceGetElementWidth(surf) ?: 1;
+    const size_t bytes = IOSurfaceGetBytesPerElement(surf);
+    const size_t elements = width / ew + (width % ew != 0);
+    const size_t pixel = bpp ?: 4;
+    if (!width || !bytes || elements > SIZE_MAX / bytes || w > SIZE_MAX / pixel) return 0;
+    return h == IOSurfaceGetHeight(surf) && (size_t)w * pixel >= elements * bytes;
+}
 // Build a family-VRAM buffer alias for a surface (the shared RM duplicate import). The caller owns the
 // returned buffer and placed image; on failure nothing is returned. 0 = ok.
 static int nvmtl_surface_vram_alias(IOSurfaceRef surf, NSUInteger plane, uint32_t w, uint32_t h, uint32_t vkf,
@@ -1922,6 +1944,7 @@ static int nvmtl_surface_vram_alias(IOSurfaceRef surf, NSUInteger plane, uint32_
     if (!surf || plane != 0 || IOSurfaceGetPlaneCount(surf) > 1 || !nvmtl_vk_surface_share_on()) return -1;
     size_t row = IOSurfaceGetBytesPerRow(surf), sh = IOSurfaceGetHeight(surf);
     if ((size_t)w * (bpp ? bpp : 4) > row || h > sh || row % 32 != 0) return -1;
+    if (nvmtl_meta_cache_on() && !nvmtl_surf_wrap_whole(surf, w, h, bpp)) return -1;
     nvk_buffer vb; memset(&vb, 0, sizeof vb);
     if (nvmtl_ic_get(surf, row * h, &vb)) return -1;
     memset(out_img, 0, sizeof *out_img);
@@ -1962,7 +1985,7 @@ static int nvmtl_surface_image_create(NVMTLTexture *t, IOSurfaceRef surf, NSUInt
         nvlog("item 7: surface %u %ux%u plane %lu -> a private image, copied in and out (%s; row %zu bytes, %zu plane(s))",
               (unsigned)IOSurfaceGetID(surf), w, h, (unsigned long)plane,
               (plane != 0 || pplanes > 1) ? "more than one plane" : ((size_t)w * (bpp ? bpp : 4) > prow || h > IOSurfaceGetHeight(surf)) ? "image larger than the surface"
-              : (prow % 32) ? "the row is not a multiple of 32 bytes" : "the family VRAM could not be used", prow, pplanes);
+              : (prow % 32) ? "the row is not a multiple of 32 bytes" : (nvmtl_meta_cache_on() && !nvmtl_surf_wrap_whole(surf, w, h, bpp)) ? "a part of the surface" : "the family VRAM could not be used", prow, pplanes);
     }
     return nvmtl_vk_image_create_typed(w, h, vkf, bpp, a8, 1, stex, 2u, 1u, &t->_i);
 }
@@ -2014,7 +2037,17 @@ static char nvmtl_surface_cache_key;
     uint32_t vkf = 0, bpp = 0; int a8 = 0;
     if (nvmtl_pixfmt(d.pixelFormat, &vkf, &bpp, &a8)) return nil;
     int wantStex = (d.usage & MTLTextureUsageShaderWrite) != 0;
-    NSArray *key = surf ? @[@(IOSurfaceGetID(surf)), @(plane), @(w), @(h), @(d.pixelFormat), @(t->_ropt), @(t->_fbo)] : nil;
+    // NVMTL_META_CACHE=1: preserve every identity field in a byte key so surface wrappers can use content hashing.
+    // Default off keeps the original NSArray key unchanged.
+    id key = nil;
+    if (surf) {
+        if (nvmtl_meta_cache_on()) {
+            const uint64_t k7[7] = { IOSurfaceGetID(surf), plane, w, h, d.pixelFormat, t->_ropt, (uint64_t)t->_fbo };
+            key = [NSData dataWithBytes:k7 length:sizeof k7];
+        } else {
+            key = @[@(IOSurfaceGetID(surf)), @(plane), @(w), @(h), @(d.pixelFormat), @(t->_ropt), @(t->_fbo)];
+        }
+    }
     NVMTLTexture *backing = key ? [cache objectForKey:key] : nil;
     // Failed BAR imports use a private image. Repeated wrappers of the same
     // surface must share that image, just as successful family imports do,
@@ -3010,7 +3043,10 @@ static void nvmtl_log_compute_descriptor(MTLComputePipelineDescriptor *d) {
             @"lod_min_clamp":@(sd.lodMinClamp),@"lod_max_clamp":@(sd.lodMaxClamp),
             @"border_color":(@[@"TransparentBlack",@"OpaqueBlack",@"OpaqueWhite"])[MIN(NVMTL_SINCE(10.12, NSUInteger, sd.borderColor, 0),2u)],
             @"reduction":@"WeightedAverage",@"lod_bias":@0};
-        nvlog("pixel sampler: %s",s->_pixelState.description.UTF8String);
+        // Release logging drops this informational line unless the process opts in. Avoid constructing a dictionary
+        // description when it cannot emit. NVMTL_META_CACHE=1 only; default off keeps the old evaluation.
+        if (!nvmtl_meta_cache_on() || !NVMTL_RELEASE || nvmtl_process_env_on())
+            nvlog("pixel sampler: %s",s->_pixelState.description.UTF8String);
     }
     int linear = (sd.minFilter == MTLSamplerMinMagFilterLinear || sd.magFilter == MTLSamplerMinMagFilterLinear);
     int repeat = (sd.sAddressMode == MTLSamplerAddressModeRepeat);

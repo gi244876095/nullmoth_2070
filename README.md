@@ -28,6 +28,7 @@ VRAM objects from kernel BAR1 mappings, and adds an opt-in lifecycle for idle su
 | `dev/bar1-v341-lease-safe` | Installed/validated safe lease branch: v3.4.1-based 3C/3D work + safe surface-VRAM lease + `IOAccelVidMemoryList` lifetime fix (code commits through `0bc7b1c`) |
 | `dev/bar1-v341-lease-p4` | **P4 branch** (final `p4c` package installed and validated on hardware; default-off, opt-in): statistics/type audit, per-tick batch/idle_ms/poll tuning, NVRMFB read-only pressure watermarks, pressure-gated plugin lease with next-use family-VRAM re-import, opt-in NVAccel auto idle-backing release |
 | `dev/bar1-v341` | Earlier 3C/3D and NVRM diagnostic history (reverted early lease + memdiag diagnostics; not the safe lease tip) |
+| `dev/bar1-v341-metal-metadata` | P5 port of the second-batch Metal metadata/binding cache (`d04dd86`) on the P3 base; every new optimization is default off behind `NVMTL_META_CACHE=1`; candidate package built, pending hardware A/B |
 
 ## Implemented changes (v3.4.1-based branch)
 
@@ -198,12 +199,65 @@ until A/B validation on this machine.
   layer still runs MPS on every dispatch; with the switch on, release-path diagnostic reason formatting,
   `NSString` allocation and seen-set locking are skipped in the three inline rejection paths and `NVC_SKIP`,
   while `nvmtl_nvconv_try` still returns 0 so MPS runs unchanged. Default off retains the old diagnostics.
-- **Deferred from P3**: `d04dd86` (Metal metadata/binding cache, 586 lines, second batch), `2338e47`
-  (NVRMFB small-BAR encoder reservation, separate budget architecture vs 3C8) and the fork's OBS/encoder
-  items remain for later evaluation after this first batch's A/B.
+- **Ported in P5 (pending A/B)**: `d04dd86` (Metal metadata/binding cache) is now ported default-off on
+  `dev/bar1-v341-metal-metadata` below. Still deferred from P3: `2338e47` (NVRMFB small-BAR encoder
+  reservation, separate budget architecture vs 3C8) and the fork's OBS/encoder items.
 - **Tests/build**: `tools/test_air_hash_reuse.py`, `tools/test_image_pool.py` (two-thread race/failure/type and
   policy models), `tools/test_nvconv_diag_skip.py`; host **316 passed / 0 failed / 1 skipped / 9 not run (326)**;
   plugin release build 0 warnings, minos 15.0, unsigned SHA256 `d94214cd…39e65` (2,421,080 B).
+
+## P5 Metal metadata / binding cache (`d04dd86` default-off port, pending A/B)
+
+Port of the second-batch item from the HighDelay/skyone-code Turing fork (`d04dd86`; archived patch
+`metal-metadata-binding-d04dd86.patch`, source commit `424d7cb`) onto `dev/bar1-v341-metal-metadata`
+(based on the P3 branch `dev/bar1-v341-metal-perf` @ `b48e95a`). All new behavior is gated by
+`NVMTL_META_CACHE=1` and **default off**; `0`/unset keeps the P3 base behavior. Release builds forget
+inherited `NVMTL_*` knobs unless the process sets `NVMTL_PROCESS_ENV=1` (the existing rule for P1/P3
+knobs too).
+
+- **Immutable AIR analysis reuse**: `nvmtl_air_analysis_cacheable()` requires both `NVMTL_META_CACHE=1`
+  and loader-marked text (`nvmtl_air_text_made`). Function AIR digests are shared per module, and
+  `MTL_FC_INIT` rows are memoized across functions of the same module (including empty and
+  unrecognized-row results) for `functionConstantsDictionary` and named-constant specialization. The
+  per-function digest cache is preserved for non-cacheable text. P3 `NVMTL_AIR_HASH_REUSE=1` remains
+  separate and is still needed to mark linker/lowerer output immutable.
+- **`NVMTLResSet` direct-mapped cache**: 128-entry retained-member cache after the existing MRU
+  (`NVMTL_RESSET_CACHE=0` with the master on falls back to MRU only). Removal, clear and `nvmtlTakeAll`
+  invalidate entries; the cache is off by default and `_dm` is never touched when off.
+- **Texture-address table cache**: first snapshot builds and caches the 128 texture-address entries;
+  texture-slot changes mark only their own entries dirty and buffer-only changes leave the cache intact
+  (`NVMTL_ADDR_TEX_INC=0` invalidates and rebuilds all entries; `NVMTL_ADDR_TEX_VERIFY=1` is a diagnostic
+  comparison). Without the master switch the old per-snapshot rebuild loop runs unchanged.
+- **Sparse descriptor-mask walk**: visits only named set bits in ascending write order, masking at
+  `NVMTL_STEX_BASE` (`NVMTL_SNAP_WALK=0` with the master on keeps the full linear walk; a null mask
+  always takes the full walk).
+- **Other d04dd86 hunks**: surface wrapper cache key uses a 7×uint64 `NSData` byte key (default keeps
+  the `NSArray` key); family-VRAM sharing requires the wrapper to cover all visible surface pixels
+  (`nvmtl_surf_wrap_whole`), partial wrappers use private backing; Metal 1D views of Vulkan 1D images
+  are accepted; surface CPU dump returns early for non-surfaces and uses `CLOCK_UPTIME_RAW_APPROX`;
+  release pixel-sampler log formatting is skipped unless the process opted into logging; empty
+  visibility records skip grouping allocation; function-table detection does one literal suffix
+  reject and literal searches.
+- **Tests/build**: `tools/test_meta_cache.py` (source gates plus compiled production snippets for
+  `nvmtl_surf_wrap_whole`, AIR analysis/FC-row memo, `NVMTLResSet` direct map, `nvmtl_bind_slot` +
+  `nvmtl_address_snapshot` cache/fallbacks, and the sparse walk; negative controls for default off and
+  legacy sub-switches); host **317 passed / 0 failed / 1 skipped / 9 not run (327)**; plugin release
+  build 0 warnings, minos 15.0, unsigned SHA256
+  `d8986ac8357a66f7eadeb7895ce95fa447d1b4605069b029359537b42a729167` (2,430,840 B).
+- **Candidate package**: `build/pkgroot-phase3c12-metal-metadata` copied from the P3 default-off
+  package `build/pkgroot-phase3c12-metal-perf` (kexts unchanged from p4c/P3: NVRM `e85cd7a5…`,
+  NVRMFB `7dcb0bb8…`, NVAccel15 `ff8ed9ef…`/26 `c1eed9a0…`), only the plugin binary replaced and the
+  bundle ad-hoc re-signed: signed plugin
+  `10b4dcc8a4ef97c01bf46b906281f43c93d374a987ccb7c1e3f69af7d8a1dedc` (2,468,128 B); official
+  Info.plist/CodeResources unchanged (`a40b634f…f300a` / `616b3fc6…20b`); 92-file SHA256SUMS,
+  `sums_complete.sh`, `check_package.sh`, `check_kext_libraries.sh` and deep codesign verification pass.
+  U盘 tar `custom-builds/pkgroot-phase3c12-metal-metadata.tar.gz` **189,896,745 B** SHA256
+  `25aa748a9466355dc6d864be66ec15a939505d298b07531d719d9c73f05e1412`; `MANIFEST-SHA256.txt` 56 lines.
+- **Pending hardware validation**: candidate is built on the P3/p4c default-off kexts
+  (`surface_lease=0`/`auto_release=0` by default), not the default-on `lease-default` kexts; the
+  currently installed system remains `build/pkgroot-phase3c12-lease-default`. Install/reboot, confirm
+  default-off baseline, then A/B `NVMTL_PROCESS_ENV=1 NVMTL_META_CACHE=1` (optionally plus
+  `NVMTL_AIR_HASH_REUSE=1`) on Geekbench Metal ×3 median and CPU/desktop workloads.
 
 ## Switches and safety
 
@@ -226,6 +280,11 @@ All experimental behavior is default-off and resets across reboots unless noted.
 | `NVMTL_AIR_HASH_REUSE` (env) | off | P3 `560a483`: `=1` marks linked/lowered AIR immutable so repeated dispatches reuse its hash/analysis. |
 | `NVMTL_IMAGE_POOL` (env) | off | P3 `87f5cd9`: `=1`/`all` enables small optimal-image pooling in every process; `=ws`/`windowserver` only in NVIDIA WindowServer. |
 | `NVMTL_NVCONV_DIAG_SKIP` (env) | off | P3 `d78d09d`: `=1` skips rejected-convolution diagnostic formatting/locking; MPS fallback and return value unchanged. |
+| `NVMTL_META_CACHE` (env) | off | P5 `d04dd86`: `=1` enables the ported Metal metadata/binding cache batch; `0`/unset keeps P3 base behavior. Release builds need `NVMTL_PROCESS_ENV=1` for inherited env knobs. |
+| `NVMTL_RESSET_CACHE` (env) | off unless META=1 | P5 fallback: with `NVMTL_META_CACHE=1`, `=0` disables the direct-mapped `NVMTLResSet` cache and keeps only the original MRU. |
+| `NVMTL_ADDR_TEX_INC` (env) | off unless META=1 | P5 fallback: with `NVMTL_META_CACHE=1`, `=0` invalidates the cached texture-address table on texture change and rebuilds all entries. |
+| `NVMTL_SNAP_WALK` (env) | off unless META=1 | P5 fallback: with `NVMTL_META_CACHE=1`, `=0` disables the sparse descriptor-mask walk (full linear walk). |
+| `NVMTL_ADDR_TEX_VERIFY` (env) | off | P5 diagnostic: with `NVMTL_META_CACHE=1`, `=1` compares incremental texture-address cache entries against the bound slots. |
 | `debug.nvrm_memdiag` | absent/`0` | Diagnostic-only builds; never leave the early `memdiag=1` diagnostic NVRM installed for daily use. |
 
 `surface_lease=1` alone only drops the plugin's idle family-VRAM import; actual backing release needs
