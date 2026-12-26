@@ -4,7 +4,7 @@
 
 **Base / 基线**: upstream [`nullmoth/nvidia-macos-driver`](https://github.com/nullmoth/nvidia-macos-driver) **v3.4.1**
 
-**Current `main` / 当前主线**: p4c lease-default baseline (code commit `07a73e7`; installed `lease-default` package) + opt-in `-nvrmflip256` for 256 MB BAR1 (`dev/bar1-v341-flip256`, merged 2026-12-26; default copy path)
+**Current `main` / 当前主线**: p4c lease-default baseline (code `07a73e7`) + opt-in `-nvrmflip256` zero-copy flip for 256 MB BAR1 (code `78ff003`, merged from `dev/bar1-v341-flip256` on 2026-12-26; default remains copy path without the boot-arg)
 
 **Languages / 语言**: [中文](#zh) · [English](#en)
 
@@ -19,6 +19,7 @@
 当前 `main` 是已经在 RTX 2070 / 256 MiB BAR1 实机验证的 **p4c lease-default** 日常基准，并已并入 `dev/bar1-v341-flip256` 的 opt-in `-nvrmflip256`（2026-12-26）：不传该 boot-arg 时仍保持 copy path：
 - 编译默认 `surface_lease=1`、`auto_release=1`，受默认 `high=75` / `low=60` 压力水位门控（只在显存压力达到高位时开始回收，降到低位后停止）；
 - 其余实验开关默认关闭；
+- `-nvrmflip256` 仅作为 opt-in：在未放置的 256 MB BAR1 上允许 `NVRM auto-go` 启用既有 NVAccel zero-copy flip 路径；仅在该机上通过 ESP boot-arg 启用，移除参数即回到 copy path；
 - 这台机器验证环境：MacPro7,1、i5-13600K、单个 1920×1080@60 显示器、macOS 26.7.3。
 
 > 这是个人实验性 fork，不是官方发布。安装前请保留可回滚的旧驱动包，并遵循上游的 OpenCore/1401 安装与恢复说明。
@@ -52,7 +53,7 @@
 
 | 分支 | 内容 |
 |---|---|
-| `main` | **已验证的 p4c lease-default 基准**（原 `dev/bar1-v341-lease-default`；代码 `07a73e7` + README；安装的 `lease-default` 包来源）：基于 v3.4.1 的 3C/3D + P4 surface lease，编译默认 `surface_lease=1` / `auto_release=1`，受默认 `75/60` 水位门控；2026-12-25 实机验证 |
+| `main` | **已验证的 p4c lease-default 基准 + opt-in `-nvrmflip256`**（原 `dev/bar1-v341-lease-default` `07a73e7` 合并 `dev/bar1-v341-flip256` `78ff003`；2026-12-26 合并且分支文档 `9a9baed`）：基于 v3.4.1 的 3C/3D + P4 surface lease，编译默认 `surface_lease=1` / `auto_release=1`，受默认 `75/60` 水位门控；在未放置的 256 MB BAR1 上，不传 `-nvrmflip256` 仍走 copy path，传入后 `NVRM auto-go` 启用 zero-copy flip |
 | `dev/bar1-v341-lease-default` | 已并入 `main`（`07a73e7`），保留为归档 |
 | `dev/bar1-v341-lease-safe` | 已装机验证的安全 lease 分支：v3.4.1 3C/3D + 安全 surface-VRAM lease + `IOAccelVidMemoryList` 生命周期修复（代码至 `0bc7b1c`） |
 | `dev/bar1-v341` | 早期 3C/3D 与 NVRM 诊断历史（早期 lease 已回退；不是安全 lease tip） |
@@ -60,7 +61,7 @@
 | `dev/bar1-v341-surface-guard` | P2 #815 Safari 回读范围守卫（host import / CPU copy 前检查 `mach_vm_region_recurse` 范围）；包内实测通过，无异常 |
 | `dev/bar1-v341-metal-perf` | P3 Metal/WindowServer 性能第一批（`560a483`/`87f5cd9`/`d78d09d`）：AIR 哈希复用、WindowServer image pool、卷积诊断跳过；默认关闭，单变量验证无回归、无明确收益 |
 | `dev/bar1-v341-metal-metadata` | P5 Metal metadata/binding cache 移植（基于 P3，`NVMTL_META_CACHE=1`，默认 off）：实测中位 +0.84%（噪声内），无明确收益/无回归，不合并，保留参考 |
-| `dev/bar1-v341-flip256` | 已并入 `main`（`9a9baed`，代码 `78ff003`），保留为归档：opt-in `-nvrmflip256` boot-arg 在未放置的 256 MB BAR1 上启用 zero-copy flip（默认仍 copy path）；RTX 2070 实测 0 refused/timeout/late、撕裂消失、IINA 60 presents/s |
+| `dev/bar1-v341-flip256` | 已并入 `main`（代码 `78ff003`，分支文档 `9a9baed`），保留为归档：主机策略测试 `nvrm_flip_policy.h` + `tools/test_flip256_optin.py`；opt-in `-nvrmflip256` boot-arg 在未放置的 256 MB BAR1 上启用 zero-copy flip（默认仍 copy path）；RTX 2070 实测 0 refused/timeout/late、撕裂消失、IINA 60 presents/s |
 | `fork/upstream-main` | 旧 `main` 归档（upstream `main`/`9b26f25` + fork README，`70ff214`），仅作上游同步参考 |
 
 标签：`p4c-2026-12-25`（annotated，指向 `90ae8d8`，旧 default-off 线）、`archive/main-70ff214`（旧 main）。P1/P2/P3/P5 是独立候选，不互相合并，也不并入 `main`。仓库中未发布的本地路径、`DEBUG.md`、`plan.md`、U 盘包等仅属于作者本机记录。
@@ -98,12 +99,16 @@
   - **自动 idle backing 释放**：`main` 上 `debug.nvaccel_vm_auto_release=1` 默认开启（tag `p4c-2026-12-25` 为 `0`）；需与 `surface_lease=1` 同时生效，周期性 utilization timer（5 s 节流）使用同一套压力滞回调用现有带守卫的 `nvVmReclaimIdleBackings`（RM refs、pending marks、scanout、GPU map、family try-lock、5 s idle 阈值），下次使用走已有 CE page-in 路径。计数：`nvaccel_vm_auto_release_passes`、`nvaccel_vm_auto_release_state`。
   - **Format-list alias 资格修复（`5f59bdf`）**：family-VRAM surface import 是带 format-view list 的 linear buffer alias（`_i.vfl != 0`）。早期 `c041ec5` 守卫拒绝 `_i.vfl`，导致 P4 首次短测全部 `skip=type`（`ok=0/pageoff=0`）。`_i.vfl` 是 format list，不是活跃 view；活跃 views 仍由 `_nviews`、`_swzView`、`_sampledDepthView`、`_tbView`、`_ownView` 守卫。已移除该错误守卫并加入回归/负控测试。
   - **下次使用时重新 import family VRAM + `relbytes` 修复（`2cf690c`）**：早期 P4 把空闲 wrapper 永久转为 private image，使长寿命 WindowServer/IINA/Terminal wrapper 一直走慢速 copy 路径（卡顿/显示异常）。现在 revoked wrapper 带 `_vramRevoked`，下次使用时（bind、render-pass attachment、view 创建或 CPU `replaceRegion`）重新创建 family-VRAM alias、切回共享路径、标记 surface tag 为当前、重写 bindless slot，并按同一 grace horizon 退休旧 private image。pending GPU write 阻止 re-import；若 import 被拒则保留 private image。新增 `reimport` / `reimport_fail` 审计计数，`relbytes` 现在在退休前记录 buffer 大小（之前总是 0）。
+- **256 MB BAR1 zero-copy flip（opt-in `-nvrmflip256`，`78ff003`，合并自 `dev/bar1-v341-flip256`）**
+  - `NVRM auto-go` 对未放置且小于 512 MB 的 BAR1 仍默认保留 copy path（`BAR1 not placed and below 512 MB`）；仅当 boot-arg `-nvrmflip256` 存在时，`nvrmFlipSmallBarAllowed()` 才放行该小 BAR1 分支，随后原有流程设置 `debug.nvaccel_iop_flip=1`、开启既有 NVAccel zero-copy flip 路径并发布 `nvrm-flip="on"`。
+  - 策略头 `kexts/NVRM/nvrm_flip_policy.h` 由 `tools/test_flip256_optin.py` 在主机编译验证：无 boot-arg 的 256/64 MB 未放置 BAR1 保持 copy path，带 `-nvrmflip256` 放行小 BAR1，placed BAR1 与 ≥512 MB 不经过该策略；测试同时检查 `NVRM.cpp` 的 boot-arg/默认 fallback 门控。
+  - 这是显式 opt-in：不带 `-nvrmflip256` 时行为不变；runtime 修改 `debug.nvaccel_iop_flip` 不跨重启，需用 ESP/OpenCore boot-arg 持久化（或出现异常时移除该参数回 copy path）。
 
 ### P4 驱动包
 
 > 以下包路径、U 盘路径和 `/Library/NullMoth/backup-*` 是作者本机环境记录；源码构建和验证步骤见下文。
 
-- **`lease-default`（当前 `main` 基线）**：`build/pkgroot-phase3c12-lease-default`（92 个文件通过 `SHA256SUMS` + `sums_complete.sh` + `check_package.sh`；codesign 校验通过；保留官方 3.4.1 Info.plist/CodeResources；VERSION `3.4.1`）。
+- **`lease-default`（基准包，`main` 的 lease-default 部分）**：`build/pkgroot-phase3c12-lease-default`（92 个文件通过 `SHA256SUMS` + `sums_complete.sh` + `check_package.sh`；codesign 校验通过；保留官方 3.4.1 Info.plist/CodeResources；VERSION `3.4.1`）；该包构建于 `07a73e7`，不含 `78ff003` 的 `-nvrmflip256` 门控，未带 boot-arg 时行为等同于 copy path。
   - NVRM `e85cd7a59c194d3392f0a257883c4b1c3098a4619f88e5810c907d0357e9196d`（17,397,200 B）
   - NVRMFB `7dcb0bb823ddcddf33347fcb015f824856adc023780734169b57347a23d9b3b7`（1,216,808 B）
   - NVAccel macOS 15 / Extensions: `dc4ff36c2e0b1fcfe3d56decb0a3fe3627b7cb5c0e65659f941d485e319330d0`（351,232 B）
@@ -111,6 +116,10 @@
   - NVMTLDriver signed release: `d5f9357ca24b7a2bc2cf0b2857b882dd97086e4758402701bca40b2f9f4d467b`（2,458,128 B）
   - USB recovery tarball: `/Volumes/1401/NullMothRollback/custom-builds/pkgroot-phase3c12-lease-default.tar.gz`（189,892,828 B，SHA256 `30853631dde379a6f1413dcff82fd17b68580df24b9efbfd1990ea0740dabf21`）
   - 最近重装 2026-12-25 23:34:24，23:36:02 boot good；备份 `/Library/NullMoth/backup-20261225-233424.lQHgaL`（含之前 P5 候选）。回滚到 default-off 线：重装 `build/pkgroot-phase3c12-lease-p4c`。
+- **`lease-default-flip256`（当前实机测试包，`main` 含 `78ff003`）**：`build/pkgroot-phase3c12-lease-default-flip256`（基于 `lease-default` 包，仅替换 NVRM；其余 kext 与上列哈希相同；92 文件校验通过，codesign 校验通过；VERSION `3.4.1`）。2026-12-26 03:38:58 安装，备份 `/Library/NullMoth/backup-20261226-033858.BWW8qn`；ESP 的 `EFI/OC/config.plist` 在 boot-args 末尾追加 `-nvrmflip256`（65107 B / SHA256 `05569e4bf581e137353e89c4a58d26d62710929aa5b31a1d3e4c1aa039bdc8f0`；原 65094 B/`67d4d77b…8ffa50f` 另存备份）。
+  - NVRM `1792017c6afc239cb922e082d702493502436d8188586a9cf2ae11cbfdb0ac6d`（17,397,216 B，UUID `6CB0933C-D42B-3AF8-B61E-ED7A3DA4C428`）
+  - USB 测试包 tarball：`/Volumes/1401/NullMothRollback/custom-builds/pkgroot-phase3c12-lease-default-flip256.tar.gz`（189,893,233 B，SHA256 `a412e60e0db8173ce2cb06aea603cbe8400f10c1fea6576c58124eed6956ba02`，164 entries，2 symlinks）
+  - 回滚：从 ESP/OpenCore 移除 `-nvrmflip256` 后重启即回 copy path；完整恢复旧驱动用该包 `uninstall.sh /Library/NullMoth/backup-20261226-033858.BWW8qn` 或重装 `lease-default`。
 - **`p4c`（上一个已验证包，default-off）**：`build/pkgroot-phase3c12-lease-p4c`（92 文件校验相同流程；官方 Info/CodeResources 保留；VERSION `3.4.1`）。
   - NVRM `e85cd7a59c194d3392f0a257883c4b1c3098a4619f88e5810c907d0357e9196d`（17,397,200 B）
   - NVRMFB `7dcb0bb823ddcddf33347fcb015f824856adc023780734169b57347a23d9b3b7`（1,216,808 B）
@@ -123,15 +132,22 @@
 
 ### 已实机验证结果（RTX 2070 TU106，macOS 26.7.3）
 
-- 主机测试：已装安全分支 Python 3.12 为 `310 passed / 2 existing zstd dependency failures / 1 skip / 9 not run (322)`；当前 P4/lease-default 源码树使用 Python 3.14.6（含 zstd path 修复）为 **`313 passed / 0 failed / 1 skip / 9 not run (323)`**；插件、NVRMFB、NVAccel（macOS 15/26）构建 0 warnings。
+- 主机测试：已装安全分支 Python 3.12 为 `310 passed / 2 existing zstd dependency failures / 1 skip / 9 not run (322)`；当前 `main`（lease-default + opt-in `-nvrmflip256`，Python 3.14.6，含 zstd path 修复）为 **`314 passed / 0 failed / 1 skip / 9 not run (324)`**；NVRM（含策略测试）、插件、NVRMFB、NVAccel（macOS 15/26）构建 0 warnings。
 - **P4 硬件验证（p4c，插件 `d5f9357c…467b`）**
   - Lease-only（`high=1/low=0`、`surface_lease=1`、`auto_release=0`）：WindowServer `ok=1235`、`reimport=1106`、`skip=0`、`fail=0`、`reimport_fail=0`、`retire_leak=0`；OpenCode `39 ok/29 reimport`；Terminal `41 ok/18 reimport`；IINA `10 ok/3 reimport`（此前有活跃阶段）。无卡顿或显示异常。
   - Auto release（`auto_release=1`）：`passes=88`、`state=1`、`released=17` / `207,159,296 B`、`pagein=3` / `22,487,040 B`、`release_fail=0`、`pagein_fail=0`、`pressure=4`；CE page-in 恢复 surface 363（16,588,800 B，6311 µs）和 surface 420（2,949,120 B，1150/1163 µs）；后续自动释放（64 KiB、4.5 MiB、4 MiB）全部成功。无卡顿或显示异常。
   - 恢复默认并重启：17 released + 3 page-in backing 关机路径通过；`bootguard.log` 2026-12-25 04:34:07 good；无新 Kernel panic（仅旧 `2026-12-24-045620`、`2026-12-22-094843`）；默认 `surface_lease=0`、`auto_release=0`、`high=75`、`low=60`、`released=0`、`pagein=0`、`pressure=1`。
-  - **p4c 保持 opt-in / 默认关闭**：正常压力约 1–6%，低于默认 75/60 水位，不主动触发；当前 `main`（lease-default）编译默认开启但同样受 75/60 压力门控。
+  - **p4c 保持 opt-in / 默认关闭**：正常压力约 1–6%，低于默认 75/60 水位，不主动触发；当前 `main`（lease-default 基线部分）编译默认开启但同样受 75/60 压力门控。
 - **Lease-default 基准验证（`main`，插件 `d5f9357c…467b`，编译默认开启）**
   - 安装 `build/pkgroot-phase3c12-lease-default` 于 2026-12-25 19:46:28，并于 23:34:24 重装（最新备份 `/Library/NullMoth/backup-20261225-233424.lQHgaL`）；`bootguard.log` 19:48:26 与 23:36:02 good，无新 Kernel panic（仅旧 `2026-12-24-045620`、`2026-12-22-094843`）。
   - 默认值核对：`surface_lease=1`、`auto_release=1`、`high=75`、`low=60`、`pressure=2`、`auto_release_passes=0`、`auto_release_state=0`、`released=0`、`pagein=0`；`/Library/GPUBundles/nvmtl/nvrm610.conf` 保持原始 5 行。正常压力约 1–6% 低于 60/75，所以默认开启的自动回收处于待命状态；当前 `mapped=0`、`unmapped=230,686,720 B`。
+- **256 MB BAR1 zero-copy flip opt-in 验证（`-nvrmflip256`，2026-12-26）**
+  - **运行时探针**（原 lease-default NVRM，运行时 `debug.nvaccel_iop_flip=1`，不改驱动/EFI）：两次 20 s 分别 `iop_flips +1229` / `+1162`，`flip_refused`/`async_refused`/`flip_latch_timeouts`/`flip_latch_late`/`vram_refused_*` 全 0；内核 `present stats` 0 missed/skipped，用户确认撕裂消失。
+  - **抖音 30 s A/B**（相同播放中，只切 `debug.nvaccel_iop_flip`）：copy path `59.53 presents/s`、stdev `2.92 ms`、max `48.16 ms`、>25 ms `37` 次（2.1%）；flip=1 `59.97 presents/s`、stdev `2.06 ms`、max `34.12 ms`、>25 ms `4` 次（0.23%）、>35 ms 0；两侧驱动 `present stats` 0 missed/skipped，`refused/timeout/late=0`。
+  - **IINA 30 s**：copy path `59.23 presents/s`、stdev `7.55 ms`、p95 `26.76 ms`、>25 ms `17.4%`；运行时 flip=1 时为 42.2 presents/s（当时有后台/新进程活动，内核 present stats 0 missed/skipped，非驱动丢帧）；**boot-flip** 后为 `60.06 presents/s`、stdev `2.14 ms`、p95 `18.62 ms`、p99 `20.43 ms`、>25 ms `0.29%`、0 missed/skipped，用户确认撕裂消失、更流畅。
+  - **Boot-flip 实机验证**：2026-12-26 03:42:43 重启（ESP boot-arg `-nvrmflip256`，已装 `lease-default-flip256` 的 NVRM）；`auto-go: -nvrmflip256 set ...`、`nvrm-flip="on"`、`debug.nvaccel_iop_flip=1`；04:08 时 `iop_flips=60350` 且持续增长，`iop_fail`/`flip_refused`/`async_refused`/`surface_gpu_timeouts`/`flip_latch_timeouts`/`flip_latch_late`/`vram_refused_*` 全 0；`bootguard.log` 03:43:37 good、无新 Kernel panic（仅旧 `2026-12-24-045620`、`2026-12-22-094843`）。
+  - **抖音 boot-flip 说明**：boot-flip 采样为 `41.4 presents/s`、间隔 16/33 ms 两簇、max `63.1 ms`，但内核 0 missed/skipped、驱动 refused/timeout/fail 全 0；该段抖音进程 CPU 约 54%（copy path 约 30%）、内容/提交节奏不同，WindowServer 按内容提交 flip，不能直接与 copy path 的 59.5 presents/s 对比或据此判定变差。驱动侧零丢帧/拒绝，观感正常且撕裂消失。
+  - 完整数据：`reports/iop-pacing/COMPARISON-FLIP-20261226.md`（作者本机记录；U 盘同步副本 `NullMothRollback/flip256/COMPARISON-FLIP-20261226.md`）。
 - **P1/P2/P3/P5 候选（2026-12-25，独立 `dev/*` 分支，不合并）**
   - P2 `dev/bar1-v341-surface-guard`：07:53:28 安装，08:10:19 boot good，插件 `6c914315…11e1`；无 Safari 崩溃或 guard 命中。
   - P1 `dev/bar1-v341-ws-plugin`：08:24:14 安装，08:27:02 boot good，插件 `47d275be…3d62`；`NVMTL_WS_DEFER=1`（08:31:24 boot good）与 `NVMTL_WS_PRIVATE_NEW=read`（08:37:49 boot good）短测通过。
@@ -149,7 +165,7 @@
 
 ### 开关与安全
 
-大多数实验行为默认关闭。当前 `main`（lease-default）上 `debug.nvaccel_vm_surface_lease` 和 `debug.nvaccel_vm_auto_release` 编译为 `1`，但高低压力水位保持 `75`/`60`：只有压力达到 75% 以上才进入回收态，降到 60% 以下退出；运行期修改的 sysctl 重启后恢复编译默认值。
+大多数实验行为默认关闭。当前 `main` 的 lease-default 基线部分上 `debug.nvaccel_vm_surface_lease` 和 `debug.nvaccel_vm_auto_release` 编译为 `1`，但高低压力水位保持 `75`/`60`：只有压力达到 75% 以上才进入回收态，降到 60% 以下退出；运行期修改的 sysctl 重启后恢复编译默认值。`-nvrmflip256` 是独立的 opt-in flip 开关，不改变 lease 水位。
 
 | Sysctl / 机制 | 默认值 | 含义 |
 |---|---|---|
@@ -165,6 +181,8 @@
 | `debug.nvrmfb_vram_ce_zero` | `0` | 对 deferred（initially-unmapped）VIDMEM grant 使用 CE 清零 |
 | `debug.nvaccel_vm_sysmem_fallback` | `0` | 显式 sysmem fallback；`1`/`2` 是测试模式，不用于日常 |
 | `debug.nvrmfb_flip_latch` | `1` | Flip latch 等待模式（默认行为） |
+| `debug.nvaccel_iop_flip` | runtime `0`；`main` NVRM 带 `-nvrmflip256` 开机时由 `auto-go` 设为 `1` | NVAccel IOP zero-copy scan-out flip 开关；`nvrm-flip="on"` 表示 auto-go 已放行并设置成功。开机值由 boot-arg 决定，不单独跨重启保留 |
+| `-nvrmflip256` (boot-arg) | 无（默认 copy path） | `main` 的 opt-in（`78ff003`）：仅对未放置且 `<512 MB` 的 BAR1 放行既有 zero-copy flip 路径；placed BAR1 或 ≥512 MB 不经过该策略。RTX 2070 256 MB 实测：运行时探针 `+1229 flips/20 s`、0 refused/timeouts、撕裂消失；boot 后 `nvrm-flip="on"`、IINA `60.06 presents/s`（stdev `2.14 ms`、0 missed/skipped）、抖音 0 missed/skipped/timeout；完整异常计数全 0。移除 boot-arg 即回 copy path |
 | `debug.nvrm_memdiag` | 无/`0` | 仅诊断构建；不要把早期 `memdiag=1` 诊断 NVRM 留在日常系统 |
 
 `surface_lease=1` 只负责丢掉插件的空闲 family-VRAM import；真正释放 backing 需要在新分配受压力拒绝时 `debug.nvaccel_vm_reclaim_backing=1`、root 手动 `debug.nvaccel_vm_release_idle=1`，或 `surface_lease=1` 配合 `debug.nvaccel_vm_auto_release=1`（`main`/lease-default 默认开启，仍受 75/60 压力门控）。运行期 sysctl 不跨重启保留。P4 分支插件环境变量：`NVMTL_SURF_VRAM_BATCH`（默认 4，1..64）、`NVMTL_SURF_VRAM_IDLE_MS`（默认 4000，钳制 100..3600000）。
@@ -208,10 +226,13 @@ This is a personal, experimental fork of
 It records and validates 3C/3D VRAM/BAR1 work, safe surface-VRAM leasing and pressure-gated reclaim on
 an **RTX 2070 (TU106, 8 GB, 256 MiB BAR1)** system running **macOS 26.7.3**.
 
-The current `main` is the hardware-validated **p4c lease-default** baseline:
+The current `main` is the hardware-validated **p4c lease-default** baseline plus the opt-in
+`-nvrmflip256` zero-copy flip gate merged from `dev/bar1-v341-flip256` (2026-12-26):
 - compiled defaults `surface_lease=1` and `auto_release=1`, pressure-gated by default `high=75` / `low=60`
   watermarks (reclaim starts at/above the high watermark and stops at/below the low watermark);
 - every other experimental switch is default-off;
+- `-nvrmflip256` is explicit opt-in: on an unplaced 256 MB BAR1 it lets `NVRM auto-go` enable the existing
+  NVAccel zero-copy flip path; without the boot-arg the copy path remains;
 - validation machine: MacPro7,1, i5-13600K, single 1920×1080@60 display, macOS 26.7.3.
 
 > This is a personal experimental fork, not an official release. Keep a known-good driver backup, verify
@@ -252,7 +273,7 @@ This fork addresses it in three layers:
 
 | Branch | Contents |
 |---|---|
-| `main` | **Validated p4c lease-default baseline** (formerly `dev/bar1-v341-lease-default`; code commit `07a73e7` + README update; source of the installed `lease-default` package): v3.4.1-based 3C/3D + P4 surface lease, compiled defaults `surface_lease=1` / `auto_release=1`, pressure-gated by default `high=75` / `low=60`; hardware validated 2026-12-25 |
+| `main` | **Validated p4c lease-default baseline + opt-in `-nvrmflip256`** (formerly `dev/bar1-v341-lease-default` `07a73e7`, merged with `dev/bar1-v341-flip256` `78ff003` on 2026-12-26; branch docs `9a9baed`): v3.4.1-based 3C/3D + P4 surface lease, compiled defaults `surface_lease=1` / `auto_release=1`, pressure-gated by default `high=75` / `low=60`; on an unplaced 256 MB BAR1 the copy path remains without `-nvrmflip256`, while the boot-arg lets `NVRM auto-go` enable zero-copy flip |
 | `dev/bar1-v341-lease-default` | Merged into `main` (`07a73e7`); kept as an archive |
 | `dev/bar1-v341-lease-safe` | Installed/validated safe lease branch: v3.4.1-based 3C/3D work + safe surface-VRAM lease + `IOAccelVidMemoryList` lifetime fix (code through `0bc7b1c`) |
 | `dev/bar1-v341` | Earlier 3C/3D and NVRM diagnostic history (reverted early lease; not the safe lease tip) |
@@ -260,7 +281,7 @@ This fork addresses it in three layers:
 | `dev/bar1-v341-surface-guard` | P2 #815 Safari readback guard (`mach_vm_region_recurse` range checks before host import/CPU copy); always-on in the tested package, no regressions |
 | `dev/bar1-v341-metal-perf` | P3 Metal/WindowServer performance batch (`560a483`/`87f5cd9`/`d78d09d`): AIR hash reuse, WindowServer image pool, nvconv diagnostic skip; default off, single-variable validated (no regression; no clear gain) |
 | `dev/bar1-v341-metal-metadata` | P5 Metal metadata/binding cache port on the P3 base (`NVMTL_META_CACHE=1`, default off): hardware A/B median +0.84% (within noise), no clear gain or regression; not merged, kept for reference |
-| `dev/bar1-v341-flip256` | Opt-in `-nvrmflip256` boot-arg for zero-copy scan-out flip on unplaced 256 MB BAR1 (`NVRM auto-go` default stays copy path). Runtime probe and boot test on RTX 2070 256 MB: 0 refused/timeouts/late, tearing gone, IINA 60 presents/s; merged into `main` (`9a9baed`); kept as an archive |
+| `dev/bar1-v341-flip256` | Merged into `main` (code `78ff003`, branch docs `9a9baed`); kept as an archive: host policy test `nvrm_flip_policy.h` + `tools/test_flip256_optin.py`. Opt-in `-nvrmflip256` boot-arg enables zero-copy scan-out flip on an unplaced 256 MB BAR1 (`NVRM auto-go` default stays copy path). Runtime probe and boot test on RTX 2070 256 MB: 0 refused/timeouts/late, tearing gone, IINA 60 presents/s |
 | `fork/upstream-main` | Archive of previous `main` (upstream `main`/`9b26f25` + fork README, `70ff214`); upstream sync reference |
 
 Tags: `p4c-2026-12-25` (annotated, at `90ae8d8`, earlier default-off line), `archive/main-70ff214` (previous `main`).
@@ -351,15 +372,28 @@ P1/P2/P3/P5 are standalone candidates, not merged with each other or with `main`
     private image through the same grace horizon. Pending GPU writes block re-import; if the import is
     refused the private image remains as fallback. `reimport` / `reimport_fail` audit counters were added,
     and `relbytes` now captures the buffer size before retirement (previously always 0).
+- **256 MB BAR1 zero-copy flip (opt-in `-nvrmflip256`, `78ff003`, merged from `dev/bar1-v341-flip256`)**
+  - For an unplaced BAR1 below 512 MB, `NVRM auto-go` still keeps the copy path by default
+    (`BAR1 not placed and below 512 MB`). Only when the `-nvrmflip256` boot-arg is present does
+    `nvrmFlipSmallBarAllowed()` allow this small-BAR1 branch; the existing flow then sets
+    `debug.nvaccel_iop_flip=1`, enables the NVAccel zero-copy flip path and publishes `nvrm-flip="on"`.
+  - `kexts/NVRM/nvrm_flip_policy.h` is compiled and checked on the host by
+    `tools/test_flip256_optin.py`: 256/64 MB unplaced BAR1 stays on the copy path without the boot-arg,
+    `-nvrmflip256` allows small BAR1, and placed BAR1 or ≥512 MB does not use this policy; the test also
+    checks the boot-arg/default-fallback gate in `NVRM.cpp`.
+  - This is explicit opt-in: behavior is unchanged without `-nvrmflip256`; runtime `debug.nvaccel_iop_flip`
+    changes do not survive a reboot, so persistence requires the ESP/OpenCore boot-arg (remove it to return
+    to the copy path).
 
 ### P4 packages
 
 > The package, USB and `/Library/NullMoth/backup-*` paths below are records from the author's machine.
 > Build and validation commands are documented below.
 
-- **`lease-default` (current `main` baseline)**: `build/pkgroot-phase3c12-lease-default` (92 files verified by
+- **`lease-default` (baseline package, lease-default part of `main`)**: `build/pkgroot-phase3c12-lease-default` (92 files verified by
   `SHA256SUMS` + `sums_complete.sh` + `check_package.sh`; codesign verified; official 3.4.1
-  Info.plist/CodeResources preserved; VERSION `3.4.1`).
+  Info.plist/CodeResources preserved; VERSION `3.4.1`). Built at `07a73e7`; it does not include the `78ff003`
+  `-nvrmflip256` gate, and without the boot-arg its behavior equals the copy path.
   - NVRM `e85cd7a59c194d3392f0a257883c4b1c3098a4619f88e5810c907d0357e9196d` (17,397,200 B)
   - NVRMFB `7dcb0bb823ddcddf33347fcb015f824856adc023780734169b57347a23d9b3b7` (1,216,808 B)
   - NVAccel macOS 15 / Extensions: `dc4ff36c2e0b1fcfe3d56decb0a3fe3627b7cb5c0e65659f941d485e319330d0` (351,232 B)
@@ -370,6 +404,19 @@ P1/P2/P3/P5 are standalone candidates, not merged with each other or with `main`
   - Latest reinstall 2026-12-25 23:34:24, boot good 23:36:02, backup
     `/Library/NullMoth/backup-20261225-233424.lQHgaL` (contains the earlier P5 candidate). Rollback to the
     default-off line: reinstall `build/pkgroot-phase3c12-lease-p4c`.
+- **`lease-default-flip256` (current installed test package, `main` including `78ff003`)**:
+  `build/pkgroot-phase3c12-lease-default-flip256` (based on `lease-default`, replacing only NVRM; other kext
+  hashes match the packages above; 92-file validation and codesign pass; VERSION `3.4.1`). Installed
+  2026-12-26 03:38:58 with backup `/Library/NullMoth/backup-20261226-033858.BWW8qn`; ESP
+  `EFI/OC/config.plist` boot-args append `-nvrmflip256` (65107 B / SHA256
+  `05569e4bf581e137353e89c4a58d26d62710929aa5b31a1d3e4c1aa039bdc8f0`; original 65094 B/`67d4d77b…8ffa50f`
+  backed up separately).
+  - NVRM `1792017c6afc239cb922e082d702493502436d8188586a9cf2ae11cbfdb0ac6d` (17,397,216 B, UUID `6CB0933C-D42B-3AF8-B61E-ED7A3DA4C428`)
+  - USB test tarball: `/Volumes/1401/NullMothRollback/custom-builds/pkgroot-phase3c12-lease-default-flip256.tar.gz`
+    (189,893,233 B, SHA256 `a412e60e0db8173ce2cb06aea603cbe8400f10c1fea6576c58124eed6956ba02`, 164 entries, 2 symlinks)
+  - Rollback: remove `-nvrmflip256` from ESP/OpenCore and reboot for the copy path; to restore the old driver
+    fully, run this package's `uninstall.sh /Library/NullMoth/backup-20261226-033858.BWW8qn` or reinstall
+    `lease-default`.
 - **`p4c` (previous validated package, default-off)**: `build/pkgroot-phase3c12-lease-p4c` (92 files verified
   by the same gates; official Info.plist/CodeResources preserved; VERSION `3.4.1`).
   - NVRM `e85cd7a59c194d3392f0a257883c4b1c3098a4619f88e5810c907d0357e9196d` (17,397,200 B)
@@ -389,8 +436,9 @@ P1/P2/P3/P5 are standalone candidates, not merged with each other or with `main`
 ### Validated results (RTX 2070 TU106, macOS 26.7.3)
 
 - Host suite: `310 passed / 2 existing zstd dependency failures / 1 skip / 9 not run (322)` on the installed
-  safe branch (Python 3.12). On the current P4/lease-default tree with Python 3.14.6 and the zstd-path fix:
-  **`313 passed / 0 failed / 1 skip / 9 not run (323)`**; plugin, NVRMFB and NVAccel (macOS 15/26) builds 0 warnings.
+  safe branch (Python 3.12). On current `main` (lease-default + opt-in `-nvrmflip256`) with Python 3.14.6
+  and the zstd-path fix: **`314 passed / 0 failed / 1 skip / 9 not run (324)`**; NVRM (including the policy
+  test), plugin, NVRMFB and NVAccel (macOS 15/26) builds 0 warnings.
 - **P4 hardware validation (`p4c`, plugin `d5f9357c…467b`, default-off restored and rebooted clean)**:
   - Lease-only (`high=1/low=0`, `surface_lease=1`, `auto_release=0`): WindowServer `ok=1235`,
     `reimport=1106`, `skip=0`, `fail=0`, `reimport_fail=0`, `retire_leak=0`; OpenCode `39 ok/29 reimport`;
@@ -414,6 +462,32 @@ P1/P2/P3/P5 are standalone candidates, not merged with each other or with `main`
     `auto_release_passes=0`, `auto_release_state=0`, `released=0`, `pagein=0`;
     `/Library/GPUBundles/nvmtl/nvrm610.conf` original 5 lines. Normal pressure ~1–6% is below 60/75, so
     compiled-on auto reclaim stays idle; currently `mapped=0` and `unmapped=230,686,720 B`.
+- **256 MB BAR1 zero-copy flip opt-in validation (`-nvrmflip256`, 2026-12-26)**:
+  - **Runtime probe** (original lease-default NVRM, runtime `debug.nvaccel_iop_flip=1`, no driver/EFI change):
+    two 20 s runs gave `iop_flips +1229` / `+1162`; `flip_refused`/`async_refused`/`flip_latch_timeouts`/
+    `flip_latch_late`/`vram_refused_*` all 0; kernel present stats 0 missed/skipped, and visible tearing
+    disappeared.
+  - **Douyin 30 s A/B** (same active playback, toggling only `debug.nvaccel_iop_flip`): copy path
+    `59.53 presents/s`, stdev `2.92 ms`, max `48.16 ms`, >25 ms `37` intervals (2.1%); flip=1
+    `59.97 presents/s`, stdev `2.06 ms`, max `34.12 ms`, >25 ms `4` (0.23%), >35 ms 0; both sides had
+    kernel present stats 0 missed/skipped and 0 refused/timeout/late.
+  - **IINA 30 s**: copy path `59.23 presents/s`, stdev `7.55 ms`, p95 `26.76 ms`, >25 ms `17.4%`; runtime
+    flip=1 showed 42.2 presents/s during that sample (background/new-process activity; kernel present stats
+    0 missed/skipped, not driver dropped frames); **boot-flip** measured `60.06 presents/s`, stdev `2.14 ms`,
+    p95 `18.62 ms`, p99 `20.43 ms`, >25 ms `0.29%`, 0 missed/skipped, with tearing gone and smoother playback.
+  - **Boot-flip hardware validation**: rebooted 2026-12-26 03:42:43 (ESP boot-arg `-nvrmflip256`, installed
+    `lease-default-flip256` NVRM); log `auto-go: -nvrmflip256 set ...`, `nvrm-flip="on"`,
+    `debug.nvaccel_iop_flip=1`; at 04:08 `iop_flips=60350` and still growing; `iop_fail`/`flip_refused`/
+    `async_refused`/`surface_gpu_timeouts`/`flip_latch_timeouts`/`flip_latch_late`/`vram_refused_*` all 0;
+    `bootguard.log` 03:43:37 good, no new kernel panic (only pre-existing `2026-12-24-045620` and
+    `2026-12-22-094843`).
+  - **Douyin boot-flip note**: the boot-flip sample showed `41.4 presents/s`, intervals clustered at 16/33 ms,
+    max `63.1 ms`, but kernel 0 missed/skipped and driver refused/timeout/fail all 0; Douyin process CPU was
+    ~54% in that segment (vs ~30% on copy path), indicating different/heavier content and submission cadence.
+    WindowServer flips at content submission, so this is not directly comparable to the 59.5 presents/s copy
+    path sample and does not indicate a regression; no frames were dropped or refused.
+  - Full data: `reports/iop-pacing/COMPARISON-FLIP-20261226.md` (author's local record; USB copy
+    `NullMothRollback/flip256/COMPARISON-FLIP-20261226.md`).
 - **P1/P2/P3/P5 candidates (2026-12-25, standalone `dev/*` branches; not merged)**:
   - P2 `dev/bar1-v341-surface-guard`: installed 07:53:28, boot good 08:10:19, plugin `6c914315…11e1`, no Safari crashes or guard hits.
   - P1 `dev/bar1-v341-ws-plugin`: installed 08:24:14, boot good 08:27:02, plugin `47d275be…3d62`; `NVMTL_WS_DEFER=1` (boot 08:31:24) and `NVMTL_WS_PRIVATE_NEW=read` (boot 08:37:49) passed short tests.
@@ -437,10 +511,10 @@ P1/P2/P3/P5 are standalone candidates, not merged with each other or with `main`
 
 ### Switches and safety
 
-Most experimental behavior is default-off. On `main` (lease-default), `debug.nvaccel_vm_surface_lease` and
+Most experimental behavior is default-off. On the lease-default baseline part of `main`, `debug.nvaccel_vm_surface_lease` and
 `debug.nvaccel_vm_auto_release` compile as `1`, while high/low pressure watermarks stay `75`/`60` so idle
 reclaim only starts above 75% pressure and stops at/below 60%. Runtime sysctl changes reset to compiled
-defaults across reboots.
+defaults across reboots. `-nvrmflip256` is a separate opt-in flip switch and does not change lease watermarks.
 
 | Sysctl / mechanism | Default | Meaning |
 |---|---|---|
@@ -456,7 +530,8 @@ defaults across reboots.
 | `debug.nvrmfb_vram_ce_zero` | `0` | CE zeroing for deferred (initially-unmapped) VIDMEM grants |
 | `debug.nvaccel_vm_sysmem_fallback` | `0` | Explicit sysmem fallback; `1`/`2` are testing modes, not for daily use |
 | `debug.nvrmfb_flip_latch` | `1` | Flip latch wait mode (default behavior) |
-| `-nvrmflip256` (boot-arg) | absent | Opt-in on `dev/bar1-v341-flip256`: lets `NVRM auto-go` enable the existing zero-copy flip path on an unplaced 256 MB BAR1 (default remains copy path). On RTX 2070 256 MB: runtime probe 1229 flips/20 s with 0 refused/timeouts and tearing gone; boot test showed `nvrm-flip="on"`, IINA 60.06 presents/s (stdev 2.14 ms), 0 missed/skipped. Remove the boot-arg (or restore the previous NVRM) to return to copy path |
+| `debug.nvaccel_iop_flip` | runtime `0`; set to `1` by `auto-go` at boot for a `main` NVRM with `-nvrmflip256` | NVAccel IOP zero-copy scan-out flip switch; `nvrm-flip="on"` means `auto-go` allowed it and the write succeeded. The boot value comes from the boot-arg; the sysctl alone does not persist across reboots |
+| `-nvrmflip256` (boot-arg) | absent (default copy path) | Opt-in on `main` (`78ff003`): lets `NVRM auto-go` enable the existing zero-copy flip path only on an unplaced BAR1 smaller than 512 MB; placed BAR1 or ≥512 MB does not go through this small-window policy. RTX 2070 256 MB results: runtime probe +1229 flips/20 s with 0 refused/timeouts and tearing gone; boot `nvrm-flip="on"`, IINA `60.06 presents/s` (stdev `2.14 ms`, 0 missed/skipped), Douyin 0 missed/skipped/timeout; all error counters 0. Remove the boot-arg to return to the copy path |
 | `debug.nvrm_memdiag` | absent/`0` | Diagnostic-only builds; never leave the early `memdiag=1` diagnostic NVRM installed for daily use |
 
 `surface_lease=1` alone only drops the plugin's idle family-VRAM import; actual backing release needs
