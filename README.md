@@ -121,14 +121,15 @@
   - NVMTLDriver signed release: `d5f9357ca24b7a2bc2cf0b2857b882dd97086e4758402701bca40b2f9f4d467b`（2,458,128 B）
   - USB recovery tarball: `/Volumes/1401/NullMothRollback/custom-builds/pkgroot-phase3c12-lease-default.tar.gz`（189,892,828 B，SHA256 `30853631dde379a6f1413dcff82fd17b68580df24b9efbfd1990ea0740dabf21`）
   - 最近重装 2026-12-25 23:34:24，23:36:02 boot good；备份 `/Library/NullMoth/backup-20261225-233424.lQHgaL`（含之前 P5 候选）。回滚到 default-off 线：重装 `build/pkgroot-phase3c12-lease-p4c`。
-- **`lease-default-flip256`（当前实机测试包，`main` 含 `78ff003`）**：`build/pkgroot-phase3c12-lease-default-flip256`（基于 `lease-default` 包，仅替换 NVRM；其余 kext 与上列哈希相同；92 文件校验通过，codesign 校验通过；VERSION `3.4.1`）。2026-12-26 03:38:58 安装，备份 `/Library/NullMoth/backup-20261226-033858.BWW8qn`；ESP 的 `EFI/OC/config.plist` 在 boot-args 末尾追加 `-nvrmflip256`（65107 B / SHA256 `05569e4bf581e137353e89c4a58d26d62710929aa5b31a1d3e4c1aa039bdc8f0`；原 65094 B/`67d4d77b…8ffa50f` 另存备份）。
+- **`lease-default-flip256`（上一实机测试包，`main` 含 `78ff003`，P2 安装前）**：`build/pkgroot-phase3c12-lease-default-flip256`（基于 `lease-default` 包，仅替换 NVRM；其余 kext 与上列哈希相同；92 文件校验通过，codesign 校验通过；VERSION `3.4.1`）。2026-12-26 03:38:58 安装，备份 `/Library/NullMoth/backup-20261226-033858.BWW8qn`；ESP 的 `EFI/OC/config.plist` 在 boot-args 末尾追加 `-nvrmflip256`（65107 B / SHA256 `05569e4bf581e137353e89c4a58d26d62710929aa5b31a1d3e4c1aa039bdc8f0`；原 65094 B/`67d4d77b…8ffa50f` 另存备份）。
   - NVRM `1792017c6afc239cb922e082d702493502436d8188586a9cf2ae11cbfdb0ac6d`（17,397,216 B，UUID `6CB0933C-D42B-3AF8-B61E-ED7A3DA4C428`）
   - USB 测试包 tarball：`/Volumes/1401/NullMothRollback/custom-builds/pkgroot-phase3c12-lease-default-flip256.tar.gz`（189,893,233 B，SHA256 `a412e60e0db8173ce2cb06aea603cbe8400f10c1fea6576c58124eed6956ba02`，164 entries，2 symlinks）
   - 回滚：从 ESP/OpenCore 移除 `-nvrmflip256` 后重启即回 copy path；完整恢复旧驱动用该包 `uninstall.sh /Library/NullMoth/backup-20261226-033858.BWW8qn` 或重装 `lease-default`。
-- **`lease-default-flip256-surface-guard`（当前构建候选包，`main` 含 `78ff003` + P2 `fea9265`，尚未安装）**：`build/pkgroot-phase3c12-lease-default-flip256-surface-guard`（从 `lease-default-flip256` 复制，仅替换/非 deep ad-hoc 重签 `NVMTLDriver.bundle`，NVRM/NVRMFB/NVAccel 与 `lease-default-flip256` 相同；92 文件校验通过，codesign 校验通过；VERSION `3.4.1`）。
+- **`lease-default-flip256-surface-guard`（当前实机安装包，`main` 含 `78ff003` + P2 `fea9265`）**：`build/pkgroot-phase3c12-lease-default-flip256-surface-guard`（从 `lease-default-flip256` 复制，仅替换/非 deep ad-hoc 重签 `NVMTLDriver.bundle`，NVRM/NVRMFB/NVAccel 与 `lease-default-flip256` 相同；92 文件校验通过，codesign 校验通过；VERSION `3.4.1`）。
   - 签名 NVMTLDriver `6c9143150b2b8c486dca51892146163c54bb6ad37f48f3661992fbff624411e1`（2,458,368 B；与 2026-12-25 已验证的 P2 插件二进制相同；未签 `b7e8802b9d13b033f6e6dcd80a6ee083b6a108283b9f4652ca6d87bcc107b630`，2,421,144 B，minos 15.0）
   - 官方 Info.plist `a40b634f…f300a` 与 CodeResources `616b3fc6…20b` 保持不变；`NVRM` 仍为 `1792017c…`（保留 `-nvrmflip256`）与 lease-default 默认值
-  - 安装后 P2 guard 立即默认生效；回滚可重装 `lease-default-flip256`（或按 `flip256-test/ROLLBACK.txt` 恢复旧包）
+  - **2026-12-28 07:20:43 安装**（备份 `/Library/NullMoth/backup-20261228-072043.YxtcJF`，Undo：`sudo ./uninstall.sh /Library/NullMoth/backup-20261228-072043.YxtcJF`）；07:22:29 重启，07:23:20 `bootguard.log` good、无新 panic；加载插件 `6c914315…`，NVRM `1792017c…`（UUID `6CB0933C…`）、NVRMFB `7dcb0bb8…`、NVAccel `e948fbf0…` 不变；`nvrm-flip="on"`、`debug.nvaccel_iop_flip=1`、`debug.nvaccel_iop_flips=4636`（07:24）、`iop_fail`/`flip_refused`/`async_refused=0`；启动后暂无 `G13 surface` 拦截日志，Safari 实际使用仍待持续观察
+  - 现已安装并默认启用；回滚可重装 `lease-default-flip256`（或按 `flip256-test/ROLLBACK.txt` / `p2-surface-guard/ROLLBACK.txt` 恢复旧包）
 - **`p4c`（上一个已验证包，default-off）**：`build/pkgroot-phase3c12-lease-p4c`（92 文件校验相同流程；官方 Info/CodeResources 保留；VERSION `3.4.1`）。
   - NVRM `e85cd7a59c194d3392f0a257883c4b1c3098a4619f88e5810c907d0357e9196d`（17,397,200 B）
   - NVRMFB `7dcb0bb823ddcddf33347fcb015f824856adc023780734169b57347a23d9b3b7`（1,216,808 B）
@@ -160,7 +161,8 @@
 - **P2 surface range guard 验证（`fea9265`，默认开启）**
   - 2026-12-28 Safari 崩溃 `Safari-2026-12-28-041040.ips`：`nvmtl.execution` 队列在 `nvmtlSurfaceOutDirtied:` → `nvmtl_vk_image_read` → `_platform_memmove` 写入 `Guard` 区（`0x3372a1000–0x337300000`，`---/---`）触发 SIGSEGV；当时加载的插件为 `d5f9357c…467b`（不含 P2）。该签名与 issue #815 一致，P2 的 `G13 surface-out` 守卫正是拦截此路径。
   - 主机：`test_surface_range_guard.py`（真实 mmap/PROT_NONE guard 模型与负控）及 `test_surface_publication.py` 通过；全量 **315 passed / 0 failed / 1 skip / 9 not run (325)**；release 插件构建 0 warnings、minos 15.0，未签 `b7e8802b…b630`、签名后 `6c914315…11e1`（与历史 P2 插件字节相同）。
-  - 历史实机验证（2026-12-25，`pkgroot-phase3c12-surface-guard`，插件 `6c914315…11e1`）：07:53:28 安装、08:10:19 boot good、无新 panic；Safari 使用无崩溃、无 G13 guard 触发、用户反馈没有问题。合并后的 `lease-default-flip256-surface-guard` 候选包尚未安装，待单变量安装/重启复测。
+  - 历史实机验证（2026-12-25，`pkgroot-phase3c12-surface-guard`，插件 `6c914315…11e1`）：07:53:28 安装、08:10:19 boot good、无新 panic；Safari 使用无崩溃、无 G13 guard 触发、用户反馈没有问题。
+  - **合并包实机验证（2026-12-28）**：`lease-default-flip256-surface-guard` 于 07:20:43 安装（备份 `/Library/NullMoth/backup-20261228-072043.YxtcJF`），07:22:29 重启，07:23:20 `bootguard.log` good、无新 panic；插件 `6c914315…`（CDHash `be028843…f2e`）、NVRM `1792017c…`（UUID `6CB0933C…`）、NVRMFB `7dcb0bb8…`、NVAccel `e948fbf0…` 核对一致；`nvrm-flip="on"`、`debug.nvaccel_iop_flip=1`、`debug.nvaccel_iop_flips=4636`（07:24）、`iop_fail`/`flip_refused`/`async_refused=0`；无 `G13 surface` 拦截日志，无新 panic；Safari 实际使用继续观察。
 - **P1/P3/P5 候选（2026-12-25，独立 `dev/*` 分支，不合并）**
   - P1 `dev/bar1-v341-ws-plugin`：08:24:14 安装，08:27:02 boot good，插件 `47d275be…3d62`；`NVMTL_WS_DEFER=1`（08:31:24 boot good）与 `NVMTL_WS_PRIVATE_NEW=read`（08:37:49 boot good）短测通过。
   - P3 `dev/bar1-v341-metal-perf`：08:46:33 安装，08:49:05 boot good，插件 `9d483acb…3ea27`；所有默认关闭开关验证：AIR hash reuse Geekbench Metal 中位 22,683 vs 基线 22,814（无收益/无回归），WindowServer image pool `ws` 桌面短测正常，nvconv diagnostic skip 安静时中位 22,682（无回归）。
@@ -433,7 +435,7 @@ P1/P3/P5 are standalone candidates, not merged with each other or with `main`; P
   - Latest reinstall 2026-12-25 23:34:24, boot good 23:36:02, backup
     `/Library/NullMoth/backup-20261225-233424.lQHgaL` (contains the earlier P5 candidate). Rollback to the
     default-off line: reinstall `build/pkgroot-phase3c12-lease-p4c`.
-- **`lease-default-flip256` (current installed test package, `main` including `78ff003`)**:
+- **`lease-default-flip256` (previous installed test package, `main` including `78ff003`; before P2)**:
   `build/pkgroot-phase3c12-lease-default-flip256` (based on `lease-default`, replacing only NVRM; other kext
   hashes match the packages above; 92-file validation and codesign pass; VERSION `3.4.1`). Installed
   2026-12-26 03:38:58 with backup `/Library/NullMoth/backup-20261226-033858.BWW8qn`; ESP
@@ -446,7 +448,7 @@ P1/P3/P5 are standalone candidates, not merged with each other or with `main`; P
   - Rollback: remove `-nvrmflip256` from ESP/OpenCore and reboot for the copy path; to restore the old driver
     fully, run this package's `uninstall.sh /Library/NullMoth/backup-20261226-033858.BWW8qn` or reinstall
     `lease-default`.
-- **`lease-default-flip256-surface-guard` (current build candidate, `main` including `78ff003` + P2 `fea9265`; not installed yet)**:
+- **`lease-default-flip256-surface-guard` (current installed package, `main` including `78ff003` + P2 `fea9265`)**:
   `build/pkgroot-phase3c12-lease-default-flip256-surface-guard` (copied from `lease-default-flip256`, replacing
   and non-deep ad-hoc re-signing only `NVMTLDriver.bundle`; NVRM/NVRMFB/NVAccel match `lease-default-flip256`;
   92-file validation and codesign pass; VERSION `3.4.1`).
@@ -455,8 +457,14 @@ P1/P3/P5 are standalone candidates, not merged with each other or with `main`; P
     2,421,144 B, minos 15.0)
   - Official Info.plist `a40b634f…f300a` and CodeResources `616b3fc6…20b` preserved; NVRM stays `1792017c…`
     (keeps `-nvrmflip256`) with lease-default compiled defaults
-  - After install the P2 guard is active by default; rollback by reinstalling `lease-default-flip256` (or the
-    `flip256-test/ROLLBACK.txt` procedure)
+  - **Installed 2026-12-28 07:20:43** (backup `/Library/NullMoth/backup-20261228-072043.YxtcJF`; undo
+    `sudo ./uninstall.sh /Library/NullMoth/backup-20261228-072043.YxtcJF`); rebooted 07:22:29, `bootguard.log`
+    good 07:23:20, no new panic; loaded plugin `6c914315…` (CDHash `be028843…f2e`), NVRM `1792017c…` (UUID
+    `6CB0933C…`), NVRMFB `7dcb0bb8…`, NVAccel `e948fbf0…`; `nvrm-flip="on"`, `debug.nvaccel_iop_flip=1`,
+    `debug.nvaccel_iop_flips=4636` (07:24), `iop_fail`/`flip_refused`/`async_refused=0`; no `G13 surface`
+    guard log yet; ongoing Safari observation
+  - P2 guard is active by default; rollback by reinstalling `lease-default-flip256` (or the
+    `flip256-test/ROLLBACK.txt` / `p2-surface-guard/ROLLBACK.txt` procedure)
 - **`p4c` (previous validated package, default-off)**: `build/pkgroot-phase3c12-lease-p4c` (92 files verified
   by the same gates; official Info.plist/CodeResources preserved; VERSION `3.4.1`).
   - NVRM `e85cd7a59c194d3392f0a257883c4b1c3098a4619f88e5810c907d0357e9196d` (17,397,200 B)
@@ -539,8 +547,13 @@ P1/P3/P5 are standalone candidates, not merged with each other or with `main`; P
     bytes to the historical P2 plugin).
   - Historical hardware validation (2026-12-25, `pkgroot-phase3c12-surface-guard`, plugin `6c914315…11e1`):
     installed 07:53:28, boot good 08:10:19, no new panic; Safari use showed no crash and no G13 guard hit,
-    user reported no problem. The combined `lease-default-flip256-surface-guard` candidate has not been
-    installed yet; single-variable install/reboot validation remains.
+    user reported no problem.
+  - Combined package hardware validation (2026-12-28): `lease-default-flip256-surface-guard` installed
+    07:20:43 (backup `/Library/NullMoth/backup-20261228-072043.YxtcJF`), rebooted 07:22:29, `bootguard.log`
+    good 07:23:20, no new panic; plugin `6c914315…` (CDHash `be028843…f2e`), NVRM `1792017c…` (UUID
+    `6CB0933C…`), NVRMFB `7dcb0bb8…`, NVAccel `e948fbf0…`; `nvrm-flip="on"`, `debug.nvaccel_iop_flip=1`,
+    `debug.nvaccel_iop_flips=4636` (07:24), `iop_fail`/`flip_refused`/`async_refused=0`; no `G13 surface`
+    guard log, no new panic; ongoing Safari observation.
 - **P1/P3/P5 candidates (2026-12-25, standalone `dev/*` branches; not merged)**:
   - P1 `dev/bar1-v341-ws-plugin`: installed 08:24:14, boot good 08:27:02, plugin `47d275be…3d62`; `NVMTL_WS_DEFER=1` (boot 08:31:24) and `NVMTL_WS_PRIVATE_NEW=read` (boot 08:37:49) passed short tests.
   - P3 `dev/bar1-v341-metal-perf`: installed 08:46:33, boot good 08:49:05, plugin `9d483acb…3ea27`; all default-off switches validated: AIR hash reuse Geekbench Metal median 22,683 vs baseline 22,814 (no gain/no regression), WindowServer image pool `ws` short desktop test OK, nvconv diagnostic skip median 22,682 on quiet runs (no regression).
