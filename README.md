@@ -4,7 +4,7 @@
 
 **Base / 基线**: upstream [`nullmoth/nvidia-macos-driver`](https://github.com/nullmoth/nvidia-macos-driver) **v3.4.1**
 
-**Current `main` / 当前主线**: p4c lease-default baseline (code `07a73e7`) + opt-in `-nvrmflip256` zero-copy flip for 256 MB BAR1 (code `78ff003`, merged from `dev/bar1-v341-flip256` on 2026-12-26; default remains copy path without the boot-arg)
+**Current `main` / 当前主线**: p4c lease-default baseline (code `07a73e7`) + opt-in `-nvrmflip256` zero-copy flip for 256 MB BAR1 (code `78ff003`, merged 2026-12-26; default remains copy path without the boot-arg) + always-on P2 `#815` surface range guard (code `fea9265`, merged 2026-12-28)
 
 **Languages / 语言**: [中文](#zh) · [English](#en)
 
@@ -16,10 +16,11 @@
 
 这是 [NullMoth NVIDIA 驱动](https://github.com/nullmoth/nvidia-macos-driver) `v3.4.1` 的个人实验性 fork，记录并验证针对 **RTX 2070（TU106，8 GB，256 MiB BAR1）** + **macOS 26.7.3** 的 3C/3D 显存与 BAR1 优化、安全 surface VRAM lease 和压力门控回收。
 
-当前 `main` 是已经在 RTX 2070 / 256 MiB BAR1 实机验证的 **p4c lease-default** 日常基准，并已并入 `dev/bar1-v341-flip256` 的 opt-in `-nvrmflip256`（2026-12-26）：不传该 boot-arg 时仍保持 copy path：
+当前 `main` 是已经在 RTX 2070 / 256 MiB BAR1 实机验证的 **p4c lease-default** 日常基准，并已并入 `dev/bar1-v341-flip256` 的 opt-in `-nvrmflip256`（2026-12-26）和 P2 `#815` surface range guard（`fea9265`，2026-12-28，始终启用）：不传该 boot-arg 时仍保持 copy path：
 - 编译默认 `surface_lease=1`、`auto_release=1`，受默认 `high=75` / `low=60` 压力水位门控（只在显存压力达到高位时开始回收，降到低位后停止）；
 - 其余实验开关默认关闭；
 - `-nvrmflip256` 仅作为 opt-in：在未放置的 256 MB BAR1 上允许 `NVRM auto-go` 启用既有 NVAccel zero-copy flip 路径；仅在该机上通过 ESP boot-arg 启用，移除参数即回到 copy path；
+- P2 surface range guard 默认开启（always-on，无开关）：插件的 private image upload/readback 在 host-page import 或 CPU copy 前校验映射范围，不可读写时跳过并记录 `G13` 日志，避免 Safari 在 Guard 区 SIGSEGV；
 - 这台机器验证环境：MacPro7,1、i5-13600K、单个 1920×1080@60 显示器、macOS 26.7.3。
 
 > 这是个人实验性 fork，不是官方发布。安装前请保留可回滚的旧驱动包，并遵循上游的 OpenCore/1401 安装与恢复说明。
@@ -53,18 +54,18 @@
 
 | 分支 | 内容 |
 |---|---|
-| `main` | **已验证的 p4c lease-default 基准 + opt-in `-nvrmflip256`**（原 `dev/bar1-v341-lease-default` `07a73e7` 合并 `dev/bar1-v341-flip256` `78ff003`；2026-12-26 合并且分支文档 `9a9baed`）：基于 v3.4.1 的 3C/3D + P4 surface lease，编译默认 `surface_lease=1` / `auto_release=1`，受默认 `75/60` 水位门控；在未放置的 256 MB BAR1 上，不传 `-nvrmflip256` 仍走 copy path，传入后 `NVRM auto-go` 启用 zero-copy flip |
+| `main` | **已验证的 p4c lease-default 基准 + opt-in `-nvrmflip256` + always-on P2 surface guard**（原 `dev/bar1-v341-lease-default` `07a73e7` + `dev/bar1-v341-flip256` `78ff003` + P2 `fea9265`）：基于 v3.4.1 的 3C/3D + P4 surface lease，编译默认 `surface_lease=1` / `auto_release=1`，受默认 `75/60` 水位门控；在未放置的 256 MB BAR1 上，不传 `-nvrmflip256` 仍走 copy path，传入后 `NVRM auto-go` 启用 zero-copy flip；P2 `#815` surface range guard 始终启用 |
 | `dev/bar1-v341-lease-default` | 已并入 `main`（`07a73e7`），保留为归档 |
 | `dev/bar1-v341-lease-safe` | 已装机验证的安全 lease 分支：v3.4.1 3C/3D + 安全 surface-VRAM lease + `IOAccelVidMemoryList` 生命周期修复（代码至 `0bc7b1c`） |
 | `dev/bar1-v341` | 早期 3C/3D 与 NVRM 诊断历史（早期 lease 已回退；不是安全 lease tip） |
 | `dev/bar1-v341-ws-plugin` | P1 WindowServer 插件候选：PR #795 延迟 imported-page upload（`NVMTL_WS_DEFER`）和 PR #796 只读 private image（`NVMTL_WS_PRIVATE_NEW`）；默认关闭，短测通过 |
-| `dev/bar1-v341-surface-guard` | P2 #815 Safari 回读范围守卫（host import / CPU copy 前检查 `mach_vm_region_recurse` 范围）；包内实测通过，无异常 |
+| `dev/bar1-v341-surface-guard` | P2 `#815` Safari 回读范围守卫，**已并入 `main`（`fea9265`，始终启用）**，原分支 `471663f` 保留为归档：host import / CPU copy 前检查 `mach_vm_region_recurse` 映射范围 |
 | `dev/bar1-v341-metal-perf` | P3 Metal/WindowServer 性能第一批（`560a483`/`87f5cd9`/`d78d09d`）：AIR 哈希复用、WindowServer image pool、卷积诊断跳过；默认关闭，单变量验证无回归、无明确收益 |
 | `dev/bar1-v341-metal-metadata` | P5 Metal metadata/binding cache 移植（基于 P3，`NVMTL_META_CACHE=1`，默认 off）：实测中位 +0.84%（噪声内），无明确收益/无回归，不合并，保留参考 |
 | `dev/bar1-v341-flip256` | 已并入 `main`（代码 `78ff003`，分支文档 `9a9baed`），保留为归档：主机策略测试 `nvrm_flip_policy.h` + `tools/test_flip256_optin.py`；opt-in `-nvrmflip256` boot-arg 在未放置的 256 MB BAR1 上启用 zero-copy flip（默认仍 copy path）；RTX 2070 实测 0 refused/timeout/late、撕裂消失、IINA 60 presents/s |
 | `fork/upstream-main` | 旧 `main` 归档（upstream `main`/`9b26f25` + fork README，`70ff214`），仅作上游同步参考 |
 
-标签：`p4c-2026-12-25`（annotated，指向 `90ae8d8`，旧 default-off 线）、`archive/main-70ff214`（旧 main）。P1/P2/P3/P5 是独立候选，不互相合并，也不并入 `main`。仓库中未发布的本地路径、`DEBUG.md`、`plan.md`、U 盘包等仅属于作者本机记录。
+标签：`p4c-2026-12-25`（annotated，指向 `90ae8d8`，旧 default-off 线）、`archive/main-70ff214`（旧 main）。P1/P3/P5 是独立候选，不互相合并，也不并入 `main`；P2 已并入 `main` 并始终启用。仓库中未发布的本地路径、`DEBUG.md`、`plan.md`、U 盘包等仅属于作者本机记录。
 
 ### 已实现改动（基于 v3.4.1）
 
@@ -103,6 +104,10 @@
   - `NVRM auto-go` 对未放置且小于 512 MB 的 BAR1 仍默认保留 copy path（`BAR1 not placed and below 512 MB`）；仅当 boot-arg `-nvrmflip256` 存在时，`nvrmFlipSmallBarAllowed()` 才放行该小 BAR1 分支，随后原有流程设置 `debug.nvaccel_iop_flip=1`、开启既有 NVAccel zero-copy flip 路径并发布 `nvrm-flip="on"`。
   - 策略头 `kexts/NVRM/nvrm_flip_policy.h` 由 `tools/test_flip256_optin.py` 在主机编译验证：无 boot-arg 的 256/64 MB 未放置 BAR1 保持 copy path，带 `-nvrmflip256` 放行小 BAR1，placed BAR1 与 ≥512 MB 不经过该策略；测试同时检查 `NVRM.cpp` 的 boot-arg/默认 fallback 门控。
   - 这是显式 opt-in：不带 `-nvrmflip256` 时行为不变；runtime 修改 `debug.nvaccel_iop_flip` 不跨重启，需用 ESP/OpenCore boot-arg 持久化（或出现异常时移除该参数回 copy path）。
+- **P2 — `#815` surface range guard（`fea9265`，合并自 `dev/bar1-v341-surface-guard`，默认开启 / always-on）**
+  - 针对 Safari 的 `nvmtlSurfaceOutDirtied:` → `nvmtl_vk_image_read` → `_platform_memmove` SIGSEGV：private image 回读目标落在 `PROT_NONE` Guard 区（issue #815；本地 `Safari-2026-12-28-041040.ips` 复现同一栈）。
+  - `plugin/NVMTLObjects.m` 新增 `nvmtl_range_access` 与 `nvmtl_iosurface_range_access`：用 `mach_vm_region_recurse` 逐段验证 `nvmtlSurfaceIn` / `nvmtlSurfaceOutDirtied:` 在 host-page import 或 CPU copy 前传入的整个 plane tail 具有所需读/写保护；校验失败时跳过本次 upload/readback 并输出节流 `G13 surface-in/out: ... not a mapped readable/writable range` 日志，不再触发 SIGSEGV。
+  - 该守卫**始终启用，无开关**；`tools/test_surface_range_guard.py` 编译生产 helper 并对 mmap/PROT_NONE guard 布局与正负控断言，`tools/test_surface_publication.py` 同步更新。它是防崩溃保护（无法保证被跳过的 surface 内容正确），不修复 surface 指针落入 Guard 区的根因。
 
 ### P4 驱动包
 
@@ -120,6 +125,10 @@
   - NVRM `1792017c6afc239cb922e082d702493502436d8188586a9cf2ae11cbfdb0ac6d`（17,397,216 B，UUID `6CB0933C-D42B-3AF8-B61E-ED7A3DA4C428`）
   - USB 测试包 tarball：`/Volumes/1401/NullMothRollback/custom-builds/pkgroot-phase3c12-lease-default-flip256.tar.gz`（189,893,233 B，SHA256 `a412e60e0db8173ce2cb06aea603cbe8400f10c1fea6576c58124eed6956ba02`，164 entries，2 symlinks）
   - 回滚：从 ESP/OpenCore 移除 `-nvrmflip256` 后重启即回 copy path；完整恢复旧驱动用该包 `uninstall.sh /Library/NullMoth/backup-20261226-033858.BWW8qn` 或重装 `lease-default`。
+- **`lease-default-flip256-surface-guard`（当前构建候选包，`main` 含 `78ff003` + P2 `fea9265`，尚未安装）**：`build/pkgroot-phase3c12-lease-default-flip256-surface-guard`（从 `lease-default-flip256` 复制，仅替换/非 deep ad-hoc 重签 `NVMTLDriver.bundle`，NVRM/NVRMFB/NVAccel 与 `lease-default-flip256` 相同；92 文件校验通过，codesign 校验通过；VERSION `3.4.1`）。
+  - 签名 NVMTLDriver `6c9143150b2b8c486dca51892146163c54bb6ad37f48f3661992fbff624411e1`（2,458,368 B；与 2026-12-25 已验证的 P2 插件二进制相同；未签 `b7e8802b9d13b033f6e6dcd80a6ee083b6a108283b9f4652ca6d87bcc107b630`，2,421,144 B，minos 15.0）
+  - 官方 Info.plist `a40b634f…f300a` 与 CodeResources `616b3fc6…20b` 保持不变；`NVRM` 仍为 `1792017c…`（保留 `-nvrmflip256`）与 lease-default 默认值
+  - 安装后 P2 guard 立即默认生效；回滚可重装 `lease-default-flip256`（或按 `flip256-test/ROLLBACK.txt` 恢复旧包）
 - **`p4c`（上一个已验证包，default-off）**：`build/pkgroot-phase3c12-lease-p4c`（92 文件校验相同流程；官方 Info/CodeResources 保留；VERSION `3.4.1`）。
   - NVRM `e85cd7a59c194d3392f0a257883c4b1c3098a4619f88e5810c907d0357e9196d`（17,397,200 B）
   - NVRMFB `7dcb0bb823ddcddf33347fcb015f824856adc023780734169b57347a23d9b3b7`（1,216,808 B）
@@ -132,7 +141,7 @@
 
 ### 已实机验证结果（RTX 2070 TU106，macOS 26.7.3）
 
-- 主机测试：已装安全分支 Python 3.12 为 `310 passed / 2 existing zstd dependency failures / 1 skip / 9 not run (322)`；当前 `main`（lease-default + opt-in `-nvrmflip256`，Python 3.14.6，含 zstd path 修复）为 **`314 passed / 0 failed / 1 skip / 9 not run (324)`**；NVRM（含策略测试）、插件、NVRMFB、NVAccel（macOS 15/26）构建 0 warnings。
+- 主机测试：已装安全分支 Python 3.12 为 `310 passed / 2 existing zstd dependency failures / 1 skip / 9 not run (322)`；当前 `main`（lease-default + opt-in `-nvrmflip256` + always-on P2 surface guard，Python 3.14.6，含 zstd path 修复）为 **`315 passed / 0 failed / 1 skip / 9 not run (325)`**；NVRM（含策略测试）、P2 guard、插件、NVRMFB、NVAccel（macOS 15/26）构建 0 warnings。
 - **P4 硬件验证（p4c，插件 `d5f9357c…467b`）**
   - Lease-only（`high=1/low=0`、`surface_lease=1`、`auto_release=0`）：WindowServer `ok=1235`、`reimport=1106`、`skip=0`、`fail=0`、`reimport_fail=0`、`retire_leak=0`；OpenCode `39 ok/29 reimport`；Terminal `41 ok/18 reimport`；IINA `10 ok/3 reimport`（此前有活跃阶段）。无卡顿或显示异常。
   - Auto release（`auto_release=1`）：`passes=88`、`state=1`、`released=17` / `207,159,296 B`、`pagein=3` / `22,487,040 B`、`release_fail=0`、`pagein_fail=0`、`pressure=4`；CE page-in 恢复 surface 363（16,588,800 B，6311 µs）和 surface 420（2,949,120 B，1150/1163 µs）；后续自动释放（64 KiB、4.5 MiB、4 MiB）全部成功。无卡顿或显示异常。
@@ -148,8 +157,11 @@
   - **Boot-flip 实机验证**：2026-12-26 03:42:43 重启（ESP boot-arg `-nvrmflip256`，已装 `lease-default-flip256` 的 NVRM）；`auto-go: -nvrmflip256 set ...`、`nvrm-flip="on"`、`debug.nvaccel_iop_flip=1`；04:08 时 `iop_flips=60350` 且持续增长，`iop_fail`/`flip_refused`/`async_refused`/`surface_gpu_timeouts`/`flip_latch_timeouts`/`flip_latch_late`/`vram_refused_*` 全 0；`bootguard.log` 03:43:37 good、无新 Kernel panic（仅旧 `2026-12-24-045620`、`2026-12-22-094843`）。
   - **抖音 boot-flip 说明**：boot-flip 采样为 `41.4 presents/s`、间隔 16/33 ms 两簇、max `63.1 ms`，但内核 0 missed/skipped、驱动 refused/timeout/fail 全 0；该段抖音进程 CPU 约 54%（copy path 约 30%）、内容/提交节奏不同，WindowServer 按内容提交 flip，不能直接与 copy path 的 59.5 presents/s 对比或据此判定变差。驱动侧零丢帧/拒绝，观感正常且撕裂消失。
   - 完整数据：`reports/iop-pacing/COMPARISON-FLIP-20261226.md`（作者本机记录；U 盘同步副本 `NullMothRollback/flip256/COMPARISON-FLIP-20261226.md`）。
-- **P1/P2/P3/P5 候选（2026-12-25，独立 `dev/*` 分支，不合并）**
-  - P2 `dev/bar1-v341-surface-guard`：07:53:28 安装，08:10:19 boot good，插件 `6c914315…11e1`；无 Safari 崩溃或 guard 命中。
+- **P2 surface range guard 验证（`fea9265`，默认开启）**
+  - 2026-12-28 Safari 崩溃 `Safari-2026-12-28-041040.ips`：`nvmtl.execution` 队列在 `nvmtlSurfaceOutDirtied:` → `nvmtl_vk_image_read` → `_platform_memmove` 写入 `Guard` 区（`0x3372a1000–0x337300000`，`---/---`）触发 SIGSEGV；当时加载的插件为 `d5f9357c…467b`（不含 P2）。该签名与 issue #815 一致，P2 的 `G13 surface-out` 守卫正是拦截此路径。
+  - 主机：`test_surface_range_guard.py`（真实 mmap/PROT_NONE guard 模型与负控）及 `test_surface_publication.py` 通过；全量 **315 passed / 0 failed / 1 skip / 9 not run (325)**；release 插件构建 0 warnings、minos 15.0，未签 `b7e8802b…b630`、签名后 `6c914315…11e1`（与历史 P2 插件字节相同）。
+  - 历史实机验证（2026-12-25，`pkgroot-phase3c12-surface-guard`，插件 `6c914315…11e1`）：07:53:28 安装、08:10:19 boot good、无新 panic；Safari 使用无崩溃、无 G13 guard 触发、用户反馈没有问题。合并后的 `lease-default-flip256-surface-guard` 候选包尚未安装，待单变量安装/重启复测。
+- **P1/P3/P5 候选（2026-12-25，独立 `dev/*` 分支，不合并）**
   - P1 `dev/bar1-v341-ws-plugin`：08:24:14 安装，08:27:02 boot good，插件 `47d275be…3d62`；`NVMTL_WS_DEFER=1`（08:31:24 boot good）与 `NVMTL_WS_PRIVATE_NEW=read`（08:37:49 boot good）短测通过。
   - P3 `dev/bar1-v341-metal-perf`：08:46:33 安装，08:49:05 boot good，插件 `9d483acb…3ea27`；所有默认关闭开关验证：AIR hash reuse Geekbench Metal 中位 22,683 vs 基线 22,814（无收益/无回归），WindowServer image pool `ws` 桌面短测正常，nvconv diagnostic skip 安静时中位 22,682（无回归）。
   - P5 `dev/bar1-v341-metal-metadata`（基于 P3）：22:34:14 安装，22:37:05 boot good，插件 `19c6bac5…fb1f0e`；Geekbench Metal 默认 off 中位 22,654，`NVMTL_META_CACHE=1` 中位 22,844（+0.84%，噪声内），`META+AIR` 中位 22,846，`NVMTL_ADDR_TEX_VERIFY=1` 无 FAILED；无明确收益/无回归，不合并，已回滚到 lease-default。
@@ -165,7 +177,7 @@
 
 ### 开关与安全
 
-大多数实验行为默认关闭。当前 `main` 的 lease-default 基线部分上 `debug.nvaccel_vm_surface_lease` 和 `debug.nvaccel_vm_auto_release` 编译为 `1`，但高低压力水位保持 `75`/`60`：只有压力达到 75% 以上才进入回收态，降到 60% 以下退出；运行期修改的 sysctl 重启后恢复编译默认值。`-nvrmflip256` 是独立的 opt-in flip 开关，不改变 lease 水位。
+大多数实验行为默认关闭。当前 `main` 的 lease-default 基线部分上 `debug.nvaccel_vm_surface_lease` 和 `debug.nvaccel_vm_auto_release` 编译为 `1`，但高低压力水位保持 `75`/`60`：只有压力达到 75% 以上才进入回收态，降到 60% 以下退出；运行期修改的 sysctl 重启后恢复编译默认值。`-nvrmflip256` 是独立的 opt-in flip 开关，不改变 lease 水位。P2 surface range guard 始终启用，没有 sysctl 或环境变量开关。
 
 | Sysctl / 机制 | 默认值 | 含义 |
 |---|---|---|
@@ -227,12 +239,16 @@ It records and validates 3C/3D VRAM/BAR1 work, safe surface-VRAM leasing and pre
 an **RTX 2070 (TU106, 8 GB, 256 MiB BAR1)** system running **macOS 26.7.3**.
 
 The current `main` is the hardware-validated **p4c lease-default** baseline plus the opt-in
-`-nvrmflip256` zero-copy flip gate merged from `dev/bar1-v341-flip256` (2026-12-26):
+`-nvrmflip256` zero-copy flip gate merged from `dev/bar1-v341-flip256` (2026-12-26), plus the always-on
+P2 `#815` surface range guard merged on 2026-12-28 (`fea9265`):
 - compiled defaults `surface_lease=1` and `auto_release=1`, pressure-gated by default `high=75` / `low=60`
   watermarks (reclaim starts at/above the high watermark and stops at/below the low watermark);
 - every other experimental switch is default-off;
 - `-nvrmflip256` is explicit opt-in: on an unplaced 256 MB BAR1 it lets `NVRM auto-go` enable the existing
   NVAccel zero-copy flip path; without the boot-arg the copy path remains;
+- P2 surface range guard is always-on (no switch): plugin private-image upload/readback validates its mapped
+  range before host-page import or CPU copy, and skips with a throttled `G13` log instead of faulting in a
+  PROT_NONE guard region;
 - validation machine: MacPro7,1, i5-13600K, single 1920×1080@60 display, macOS 26.7.3.
 
 > This is a personal experimental fork, not an official release. Keep a known-good driver backup, verify
@@ -273,19 +289,19 @@ This fork addresses it in three layers:
 
 | Branch | Contents |
 |---|---|
-| `main` | **Validated p4c lease-default baseline + opt-in `-nvrmflip256`** (formerly `dev/bar1-v341-lease-default` `07a73e7`, merged with `dev/bar1-v341-flip256` `78ff003` on 2026-12-26; branch docs `9a9baed`): v3.4.1-based 3C/3D + P4 surface lease, compiled defaults `surface_lease=1` / `auto_release=1`, pressure-gated by default `high=75` / `low=60`; on an unplaced 256 MB BAR1 the copy path remains without `-nvrmflip256`, while the boot-arg lets `NVRM auto-go` enable zero-copy flip |
+| `main` | **Validated p4c lease-default baseline + opt-in `-nvrmflip256` + always-on P2 surface guard** (formerly `dev/bar1-v341-lease-default` `07a73e7` + `dev/bar1-v341-flip256` `78ff003` + P2 `fea9265`): v3.4.1-based 3C/3D + P4 surface lease, compiled defaults `surface_lease=1` / `auto_release=1`, pressure-gated by default `high=75` / `low=60`; on an unplaced 256 MB BAR1 the copy path remains without `-nvrmflip256`, while the boot-arg lets `NVRM auto-go` enable zero-copy flip; P2 `#815` surface range guard is always-on |
 | `dev/bar1-v341-lease-default` | Merged into `main` (`07a73e7`); kept as an archive |
 | `dev/bar1-v341-lease-safe` | Installed/validated safe lease branch: v3.4.1-based 3C/3D work + safe surface-VRAM lease + `IOAccelVidMemoryList` lifetime fix (code through `0bc7b1c`) |
 | `dev/bar1-v341` | Earlier 3C/3D and NVRM diagnostic history (reverted early lease; not the safe lease tip) |
 | `dev/bar1-v341-ws-plugin` | P1 WindowServer plugin candidates: PR #795 deferred imported-page uploads (`NVMTL_WS_DEFER`) and PR #796 read-only private images (`NVMTL_WS_PRIVATE_NEW`, use `read`); default off, short hardware validation passed |
-| `dev/bar1-v341-surface-guard` | P2 #815 Safari readback guard (`mach_vm_region_recurse` range checks before host import/CPU copy); always-on in the tested package, no regressions |
+| `dev/bar1-v341-surface-guard` | P2 `#815` Safari readback guard (`mach_vm_region_recurse` range checks before host import/CPU copy); **merged into `main` (`fea9265`, always-on)**; original branch `471663f` kept as an archive |
 | `dev/bar1-v341-metal-perf` | P3 Metal/WindowServer performance batch (`560a483`/`87f5cd9`/`d78d09d`): AIR hash reuse, WindowServer image pool, nvconv diagnostic skip; default off, single-variable validated (no regression; no clear gain) |
 | `dev/bar1-v341-metal-metadata` | P5 Metal metadata/binding cache port on the P3 base (`NVMTL_META_CACHE=1`, default off): hardware A/B median +0.84% (within noise), no clear gain or regression; not merged, kept for reference |
 | `dev/bar1-v341-flip256` | Merged into `main` (code `78ff003`, branch docs `9a9baed`); kept as an archive: host policy test `nvrm_flip_policy.h` + `tools/test_flip256_optin.py`. Opt-in `-nvrmflip256` boot-arg enables zero-copy scan-out flip on an unplaced 256 MB BAR1 (`NVRM auto-go` default stays copy path). Runtime probe and boot test on RTX 2070 256 MB: 0 refused/timeouts/late, tearing gone, IINA 60 presents/s |
 | `fork/upstream-main` | Archive of previous `main` (upstream `main`/`9b26f25` + fork README, `70ff214`); upstream sync reference |
 
 Tags: `p4c-2026-12-25` (annotated, at `90ae8d8`, earlier default-off line), `archive/main-70ff214` (previous `main`).
-P1/P2/P3/P5 are standalone candidates, not merged with each other or with `main`. Local paths, `DEBUG.md`,
+P1/P3/P5 are standalone candidates, not merged with each other or with `main`; P2 is merged into `main` and always-on. Local paths, `DEBUG.md`,
 `plan.md` and USB package paths referred to below are the author's machine records.
 
 ### Implemented changes (based on v3.4.1)
@@ -384,6 +400,19 @@ P1/P2/P3/P5 are standalone candidates, not merged with each other or with `main`
   - This is explicit opt-in: behavior is unchanged without `-nvrmflip256`; runtime `debug.nvaccel_iop_flip`
     changes do not survive a reboot, so persistence requires the ESP/OpenCore boot-arg (remove it to return
     to the copy path).
+- **P2 — `#815` surface range guard (`fea9265`, merged from `dev/bar1-v341-surface-guard`, always-on / default enabled)**
+  - Targets Safari's `nvmtlSurfaceOutDirtied:` → `nvmtl_vk_image_read` → `_platform_memmove` SIGSEGV, where a
+    private-image readback destination lands in a `PROT_NONE` Guard region (issue #815; reproduced locally in
+    `Safari-2026-12-28-041040.ips` with the same stack).
+  - `plugin/NVMTLObjects.m` adds `nvmtl_range_access` and `nvmtl_iosurface_range_access`: before host-page
+    import or CPU copy in `nvmtlSurfaceIn` / `nvmtlSurfaceOutDirtied:`, walk `mach_vm_region_recurse` over the
+    full plane tail passed to the copy and require the needed read/write protection. On failure the upload or
+    readback is skipped with a throttled `G13 surface-in/out: ... not a mapped readable/writable range` log
+    instead of faulting.
+  - The guard is **always-on with no switch**. `tools/test_surface_range_guard.py` compiles the production
+    helper and checks mmap/PROT_NONE guard layouts plus positive/negative controls; `tools/test_surface_publication.py`
+    is updated accordingly. It is crash mitigation (the skipped surface may be stale), not a fix for why a
+    surface pointer reaches the Guard region.
 
 ### P4 packages
 
@@ -417,6 +446,17 @@ P1/P2/P3/P5 are standalone candidates, not merged with each other or with `main`
   - Rollback: remove `-nvrmflip256` from ESP/OpenCore and reboot for the copy path; to restore the old driver
     fully, run this package's `uninstall.sh /Library/NullMoth/backup-20261226-033858.BWW8qn` or reinstall
     `lease-default`.
+- **`lease-default-flip256-surface-guard` (current build candidate, `main` including `78ff003` + P2 `fea9265`; not installed yet)**:
+  `build/pkgroot-phase3c12-lease-default-flip256-surface-guard` (copied from `lease-default-flip256`, replacing
+  and non-deep ad-hoc re-signing only `NVMTLDriver.bundle`; NVRM/NVRMFB/NVAccel match `lease-default-flip256`;
+  92-file validation and codesign pass; VERSION `3.4.1`).
+  - Signed NVMTLDriver `6c9143150b2b8c486dca51892146163c54bb6ad37f48f3661992fbff624411e1` (2,458,368 B; identical
+    to the previously hardware-tested P2 plugin binary; unsigned `b7e8802b9d13b033f6e6dcd80a6ee083b6a108283b9f4652ca6d87bcc107b630`,
+    2,421,144 B, minos 15.0)
+  - Official Info.plist `a40b634f…f300a` and CodeResources `616b3fc6…20b` preserved; NVRM stays `1792017c…`
+    (keeps `-nvrmflip256`) with lease-default compiled defaults
+  - After install the P2 guard is active by default; rollback by reinstalling `lease-default-flip256` (or the
+    `flip256-test/ROLLBACK.txt` procedure)
 - **`p4c` (previous validated package, default-off)**: `build/pkgroot-phase3c12-lease-p4c` (92 files verified
   by the same gates; official Info.plist/CodeResources preserved; VERSION `3.4.1`).
   - NVRM `e85cd7a59c194d3392f0a257883c4b1c3098a4619f88e5810c907d0357e9196d` (17,397,200 B)
@@ -436,9 +476,9 @@ P1/P2/P3/P5 are standalone candidates, not merged with each other or with `main`
 ### Validated results (RTX 2070 TU106, macOS 26.7.3)
 
 - Host suite: `310 passed / 2 existing zstd dependency failures / 1 skip / 9 not run (322)` on the installed
-  safe branch (Python 3.12). On current `main` (lease-default + opt-in `-nvrmflip256`) with Python 3.14.6
-  and the zstd-path fix: **`314 passed / 0 failed / 1 skip / 9 not run (324)`**; NVRM (including the policy
-  test), plugin, NVRMFB and NVAccel (macOS 15/26) builds 0 warnings.
+  safe branch (Python 3.12). On current `main` (lease-default + opt-in `-nvrmflip256` + always-on P2 surface
+  guard) with Python 3.14.6 and the zstd-path fix: **`315 passed / 0 failed / 1 skip / 9 not run (325)`**;
+  NVRM (including the policy test), P2 guard, plugin, NVRMFB and NVAccel (macOS 15/26) builds 0 warnings.
 - **P4 hardware validation (`p4c`, plugin `d5f9357c…467b`, default-off restored and rebooted clean)**:
   - Lease-only (`high=1/low=0`, `surface_lease=1`, `auto_release=0`): WindowServer `ok=1235`,
     `reimport=1106`, `skip=0`, `fail=0`, `reimport_fail=0`, `retire_leak=0`; OpenCode `39 ok/29 reimport`;
@@ -488,8 +528,20 @@ P1/P2/P3/P5 are standalone candidates, not merged with each other or with `main`
     path sample and does not indicate a regression; no frames were dropped or refused.
   - Full data: `reports/iop-pacing/COMPARISON-FLIP-20261226.md` (author's local record; USB copy
     `NullMothRollback/flip256/COMPARISON-FLIP-20261226.md`).
-- **P1/P2/P3/P5 candidates (2026-12-25, standalone `dev/*` branches; not merged)**:
-  - P2 `dev/bar1-v341-surface-guard`: installed 07:53:28, boot good 08:10:19, plugin `6c914315…11e1`, no Safari crashes or guard hits.
+- **P2 surface range guard validation (`fea9265`, always-on)**:
+  - 2026-12-28 local Safari crash `Safari-2026-12-28-041040.ips`: the `nvmtl.execution` queue faulted in
+    `nvmtlSurfaceOutDirtied:` → `nvmtl_vk_image_read` → `_platform_memmove` writing into a `Guard` region
+    (`0x3372a1000–0x337300000`, `---/---`), SIGSEGV; the loaded plugin was `d5f9357c…467b` (without P2). The
+    signature matches issue #815, and P2's `G13 surface-out` guard blocks exactly this path.
+  - Host: `test_surface_range_guard.py` (real mmap/PROT_NONE guard model plus negative controls) and
+    `test_surface_publication.py` pass; full suite **315 passed / 0 failed / 1 skip / 9 not run (325)**;
+    release plugin build 0 warnings, minos 15.0, unsigned `b7e8802b…b630`, signed `6c914315…11e1` (identical
+    bytes to the historical P2 plugin).
+  - Historical hardware validation (2026-12-25, `pkgroot-phase3c12-surface-guard`, plugin `6c914315…11e1`):
+    installed 07:53:28, boot good 08:10:19, no new panic; Safari use showed no crash and no G13 guard hit,
+    user reported no problem. The combined `lease-default-flip256-surface-guard` candidate has not been
+    installed yet; single-variable install/reboot validation remains.
+- **P1/P3/P5 candidates (2026-12-25, standalone `dev/*` branches; not merged)**:
   - P1 `dev/bar1-v341-ws-plugin`: installed 08:24:14, boot good 08:27:02, plugin `47d275be…3d62`; `NVMTL_WS_DEFER=1` (boot 08:31:24) and `NVMTL_WS_PRIVATE_NEW=read` (boot 08:37:49) passed short tests.
   - P3 `dev/bar1-v341-metal-perf`: installed 08:46:33, boot good 08:49:05, plugin `9d483acb…3ea27`; all default-off switches validated: AIR hash reuse Geekbench Metal median 22,683 vs baseline 22,814 (no gain/no regression), WindowServer image pool `ws` short desktop test OK, nvconv diagnostic skip median 22,682 on quiet runs (no regression).
   - P5 `dev/bar1-v341-metal-metadata` (P3 base): installed 22:34:14, boot good 22:37:05, plugin `19c6bac5…fb1f0e`; Geekbench Metal default-off median 22,654 vs `NVMTL_META_CACHE=1` 22,844 (+0.84%, within noise), META+AIR 22,846, `NVMTL_ADDR_TEX_VERIFY=1` no FAILED; no clear gain/no regression, not merged, rolled back to lease-default.
@@ -515,6 +567,7 @@ Most experimental behavior is default-off. On the lease-default baseline part of
 `debug.nvaccel_vm_auto_release` compile as `1`, while high/low pressure watermarks stay `75`/`60` so idle
 reclaim only starts above 75% pressure and stops at/below 60%. Runtime sysctl changes reset to compiled
 defaults across reboots. `-nvrmflip256` is a separate opt-in flip switch and does not change lease watermarks.
+The P2 surface range guard is always-on with no sysctl or environment switch.
 
 | Sysctl / mechanism | Default | Meaning |
 |---|---|---|
