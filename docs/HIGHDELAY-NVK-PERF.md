@@ -69,22 +69,34 @@ LLVM 22.1.8, release 3.1.
   81,800 Metal Score; only CLI-vs-CLI runs are compared. No per-subtest detail was accessible
   behind the browser's challenge page.
 
+- Post-install GUI Geekbench 7.1.2 Metal (user run, 2027-01-01 08:36 CST): **82,590**
+  vs upstream baseline 82,186 (+404, +0.49%) and hotfix1 81,800 (+790, +0.97%); user reported
+  no anomaly. Sub-scores vs upstream: Background Blur 69,972 (+0.61%), Face Tracking 100,534
+  (-1.54%), Super Resolution 189,327 (-5.38%), Horizon Detection 85,384 (+10.70%), Photo Filter
+  110,279 (+5.39%), Video Filter 55,705 (+0.15%), RAW 91,561 (-2.12%), Feature Matching 84,299
+  (-1.23%), Path Tracer 56,837 (-2.09%), Particle Physics 75,124 (+1.11%), Fluid Simulation
+  52,973 (+0.70%). Report saved as `reports/geekbench-7/20270101-0836-metal-82590.txt` in the
+  local work record.
+
 ## Status and limits
 
-Stable installed driver and `/Library/GPUBundles/nvmtl` were not modified; no package was
-installed or system rebooted. An experimental package was built and verified locally on
-2027-01-01 08:10 CST: `build/pkgroot-highdelay-nvk-perf-20270101` (based on the hotfix1
+The experimental package was built and installed on the local RTX 2070 test system on
+2027-01-01 08:18:10 CST: `build/pkgroot-highdelay-nvk-perf-20270101` (based on the hotfix1
 package, only `libvulkan_nouveau.dylib` replaced; adhoc-signed sha256
 `7b8e41c89470076067eebdcc2fb5148980fbcf96b221cf342858c990eb727e92`, 20,162,288 B; tar
 `build/highdelay-nvk-perf-20270101/pkgroot-highdelay-nvk-perf-20270101.tar.gz` sha256
 `dc628376fca68503736850f0b4bc91d9501c66f0d0d2bf148007dd50f39195a1`; package checks 92 files
-SHA256SUMS / sums_complete / check_package / codesign / tar extraction all passed). The
-experiment artifact is in
-`/private/var/folders/6b/sjpk8n7d0bvbxxfk6bntsj6h0000gn/T/opencode/nvk-exp-hdperf/` and evidence
-copies are under `/Users/will/Applications/NullMoth ARM/build/out/highdelay-nvk-perf-20270101/`.
+SHA256SUMS / sums_complete / check_package / codesign / tar extraction all passed). Reboot at
+08:26:32 CST was verified (bootguard good at 08:27:23, no Kernel panic/G13/NVMTL/NVRM errors),
+and a post-reboot Vulkan probe through the installed loader/ICD passed (new transfer queue,
+200-dispatch compute chain, math, transfer copy, depth/ZCULL render). The installer backup is
+`/Library/NullMoth/backup-20270101-081810.tjeHCB`; rollback assets were also copied to the
+1401 USB stick (`NullMothRollback/highdelay-nvk-perf-20270101/` plus the old hotfix1 tar in
+`custom-builds/`). Evidence copies are under
+`/Users/will/Applications/NullMoth ARM/build/out/highdelay-nvk-perf-20270101/`.
 
-Not yet verified: real WindowServer/desktop behavior (the event-wait gate changes the default
-for WindowServer too), IINA/Safari/games, multi-hour stability, VRAM spill (off by default and
-not OOM-tested), and full Mesa 26.3.2 (patches are applied to the current 26.3.0-rc3 tree, not a
-Mesa upgrade). Installing any experimental package requires explicit user confirmation, an
-automatic installer backup and a reboot check.
+Results are small/directional: GUI +0.49% vs upstream baseline (+0.97% vs hotfix1) and CLI
+three-pair mean +1.62% (median +0.51%) are within or near run-to-run noise. This is not enough
+to merge into `main` or submit upstream; the branch stays an isolated experiment. Still not
+verified: multi-hour/desktop/game stability beyond the short session, VRAM spill (off by
+default and not OOM-tested), and full Mesa 26.3.2 (patches are applied to 26.3.0-rc3).
