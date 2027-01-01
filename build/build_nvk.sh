@@ -38,6 +38,7 @@ set -euo pipefail
 MESA_GIT=${1:?mesa git dir}; OGKM=${2:?open-gpu-kernel-modules 610.57.04 tree}; OUT=${3:?output dir}; REL=${4:-2.9}
 HERE=$(cd "$(dirname "$0")/.." && pwd); NVK=$HERE/nvk
 BASE=$(cat "$NVK/MESA_BASE")
+EXTRA_CHAIN=""
 JOBS=${NVK_JOBS:-6}
 # The release is built for macOS 15. NVK_FLOOR builds for another deployment floor (test builds for older systems; add
 # NVK_EXTRA_PATCHES=nvk-legacy-floor below macOS 12).
@@ -50,6 +51,9 @@ case $REL in
   3.0) FIXES=$NVK/nvk-fixes-after-def16.patch   # 2.9's set plus the uncached command stream
        CHAIN="nvk-macos @FIXES nvk-620-kernel nvk-recycle nvk-slab nvk-slabdef nvk-hubfix nvk-perf-boost-burst nvk-rated-tdp nvk-gps-maxpower nvk-metal-wsi nvk-card-select hwrt/ttu-nak hwrt/ttu-rq curves/curves hwrt/wide nvk-warnings nvk-unbound-stage nvk-diag-nofollow nvk-predload-width nvk-stream-uncached" ;;
   3.1) FIXES=$NVK/nvk-fixes-after-def16.patch   # 3.0's set plus the late memory-access split (nvk-nak-late-split) and the opt-in NVRM_610_BOOST=apps (nvk-boost-apps)
+       # Experiment branch exp/highdelay-nvk-perf: HighDelay MIT NVK performance patches (ZCULL, QMD chaining on Turing/Ampere/Ada, NIR/NAK optimizations, transfer queue, VRAM reclaim, event-wait gate, bind VA reuse).
+       # Applied after patch_dlss_cache.py, which provides the nvk_cmd_gdq_send_qmd() and cubin-bank context nvk-gdq-ada.patch expects.
+       EXTRA_CHAIN="nvk-bind-reuse-va nvk-event-wait-gate nvk-upstream-nak-nov2026 nvk-nir-nak-opt nvk-vram-reclaim nvk-zcull nvk-transfer-queue nvk-gdq-ada"
        CHAIN="nvk-macos @FIXES nvk-620-kernel nvk-recycle nvk-slab nvk-slabdef nvk-hubfix nvk-perf-boost-burst nvk-rated-tdp nvk-gps-maxpower nvk-metal-wsi nvk-card-select hwrt/ttu-nak hwrt/ttu-rq curves/curves hwrt/wide nvk-warnings nvk-unbound-stage nvk-diag-nofollow nvk-predload-width nvk-stream-uncached nvk-nak-late-split nvk-boost-apps" ;;
   2.8) FIXES=$NVK/release-2.8/nvk-fixes-after-def16.patch
        BASE=17ca6174   # the 2.8 / 2.8.1 package was built on this Mesa; 2.9 moved to nvk/MESA_BASE (26.3)
@@ -97,6 +101,11 @@ sed 's/#include "curve_math.h"/#include "nvk_curve_math.h"/' "$NVK/curves/curve_
 # the nvrm directory comes from nvk-macos.patch
 ln -s "$OUT/ogkm" "$S/src/nouveau/vulkan/nvkmd/nvrm/open-gpu-kernel-modules"
 python3 "$NVK/dlss/patch_dlss_cache.py" "$S"
+for p in $EXTRA_CHAIN; do
+  f=$NVK/$p.patch
+  patch -p1 -s --no-backup-if-mismatch -d "$S" < "$f" || { echo "STOP: $f does not apply"; exit 3; }
+  echo "applied $(basename "$f")"
+done
 find "$S" -name '*.orig' -o -name '*.rej' | grep . && { echo "STOP: patch left .orig/.rej files"; exit 3; } || true
 
 # mesa_clc and vtn_bindgen2 precompile NVK's internal CL shaders to serialized NIR. They MUST be built from this same
