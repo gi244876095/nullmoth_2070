@@ -178,6 +178,11 @@ printf '%s\n' "$NMOUT" | python3 -I "$HERE/build/check_nvk_imports.py" --ceiling
 IMPORT_RC=("${PIPESTATUS[@]}")
 [ "${IMPORT_RC[1]}" = 0 ] || exit "${IMPORT_RC[1]}"
 cp "$D" "$OUT/libvulkan_nouveau.dylib"; strip -S "$OUT/libvulkan_nouveau.dylib"
+# #682: drop weak flat-namespace imports of the generated optional Vulkan entrypoints before signing. The symbol
+# table still lists them as undefined weak, but the LC_DYLD_INFO bind stream no longer makes dyld resolve ~3,000
+# missing names at every dlopen. Signed binaries are refused; the package signs the result later.
+python3 -I "$HERE/build/nvk_drop_weak_imports.py" "$OUT/libvulkan_nouveau.dylib"
+python3 -I "$HERE/build/nvk_drop_weak_imports.py" --check "$OUT/libvulkan_nouveau.dylib"
 if [ "$NOUV" = 1 ]; then
   # libdrm is a weak dependency found beside NVK (@loader_path): the file goes next to the library, and the library must say so
   cp "$NVK_LIBDRM_BUILD/libdrm.2.dylib" "$OUT/libdrm.2.dylib"
