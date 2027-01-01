@@ -71,8 +71,15 @@ LLVM 22.1.8, release 3.1.
 
 ## Status and limits
 
-Stable installed driver and `/Library/GPUBundles/nvmtl` were not modified; no package was built
-or installed or rebooted. The experiment artifact is in
+Stable installed driver and `/Library/GPUBundles/nvmtl` were not modified; no package was
+installed or system rebooted. An experimental package was built and verified locally on
+2027-01-01 08:10 CST: `build/pkgroot-highdelay-nvk-perf-20270101` (based on the hotfix1
+package, only `libvulkan_nouveau.dylib` replaced; adhoc-signed sha256
+`7b8e41c89470076067eebdcc2fb5148980fbcf96b221cf342858c990eb727e92`, 20,162,288 B; tar
+`build/highdelay-nvk-perf-20270101/pkgroot-highdelay-nvk-perf-20270101.tar.gz` sha256
+`dc628376fca68503736850f0b4bc91d9501c66f0d0d2bf148007dd50f39195a1`; package checks 92 files
+SHA256SUMS / sums_complete / check_package / codesign / tar extraction all passed). The
+experiment artifact is in
 `/private/var/folders/6b/sjpk8n7d0bvbxxfk6bntsj6h0000gn/T/opencode/nvk-exp-hdperf/` and evidence
 copies are under `/Users/will/Applications/NullMoth ARM/build/out/highdelay-nvk-perf-20270101/`.
 
