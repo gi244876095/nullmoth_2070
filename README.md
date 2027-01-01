@@ -2,9 +2,9 @@
 
 **Repository / 仓库**: <https://github.com/gi244876095/nullmoth_2070>
 
-**Base / 基线**: upstream [`nullmoth/nvidia-macos-driver`](https://github.com/nullmoth/nvidia-macos-driver) **v3.4.1**
+**Base / 基线**: upstream [`nullmoth/nvidia-macos-driver`](https://github.com/nullmoth/nvidia-macos-driver) **v3.4.1**; merged `upstream/main` **`9b26f25`** (2027-01-01, GPL-3.0-only from the next release)
 
-**Current `main` / 当前主线**: p4c lease-default baseline (code `07a73e7`) + opt-in `-nvrmflip256` zero-copy flip for 256 MB BAR1 (code `78ff003`, merged 2026-12-26; default remains copy path without the boot-arg) + always-on P2 `#815` surface range guard (code `fea9265`, merged 2026-12-28)
+**Current `main` / 当前主线**: p4c lease-default baseline (code `07a73e7`) + opt-in `-nvrmflip256` zero-copy flip for 256 MB BAR1 (code `78ff003`, merged 2026-12-26; default remains copy path without the boot-arg) + always-on P2 `#815` surface range guard (code `fea9265`, merged 2026-12-28) + merged `upstream/main` `9b26f25` (2027-01-01, merge commit `901e881`; GPL-3.0-only and upstream AIR/NVRMFB/NVMTL/NVENC fixes; current package `build/pkgroot-upstream-9b26f25` installed 2027-01-01, reboot pending)
 
 **Languages / 语言**: [中文](#zh) · [English](#en)
 
@@ -16,11 +16,12 @@
 
 这是 [NullMoth NVIDIA 驱动](https://github.com/nullmoth/nvidia-macos-driver) `v3.4.1` 的个人实验性 fork，记录并验证针对 **RTX 2070（TU106，8 GB，256 MiB BAR1）** + **macOS 26.7.3** 的 3C/3D 显存与 BAR1 优化、安全 surface VRAM lease 和压力门控回收。
 
-当前 `main` 是已经在 RTX 2070 / 256 MiB BAR1 实机验证的 **p4c lease-default** 日常基准，并已并入 `dev/bar1-v341-flip256` 的 opt-in `-nvrmflip256`（2026-12-26）和 P2 `#815` surface range guard（`fea9265`，2026-12-28，始终启用）：不传该 boot-arg 时仍保持 copy path：
+当前 `main` 是已经在 RTX 2070 / 256 MiB BAR1 实机验证的 **p4c lease-default** 日常基准，并已并入 `dev/bar1-v341-flip256` 的 opt-in `-nvrmflip256`（2026-12-26）和 P2 `#815` surface range guard（`fea9265`，2026-12-28，始终启用）；2027-01-01 又通过 merge commit **`901e881`** 合入 `upstream/main` **`9b26f25`**（GPL-3.0-only、AIR runtime 导出隔离、NVRMFB/NVMTL/NVENC 等 60 个上游提交），且保留前述 fork 行为：不传 `-nvrmflip256` 时仍保持 copy path：
 - 编译默认 `surface_lease=1`、`auto_release=1`，受默认 `high=75` / `low=60` 压力水位门控（只在显存压力达到高位时开始回收，降到低位后停止）；
 - 其余实验开关默认关闭；
 - `-nvrmflip256` 仅作为 opt-in：在未放置的 256 MB BAR1 上允许 `NVRM auto-go` 启用既有 NVAccel zero-copy flip 路径；仅在该机上通过 ESP boot-arg 启用，移除参数即回到 copy path；
 - P2 surface range guard 默认开启（always-on，无开关）：插件的 private image upload/readback 在 host-page import 或 CPU copy 前校验映射范围，不可读写时跳过并记录 `G13` 日志，避免 Safari 在 Guard 区 SIGSEGV；
+- 基于 `901e881` 的新包 `build/pkgroot-upstream-9b26f25` 已于 2027-01-01 02:18:58 安装（备份 `/Library/NullMoth/backup-20270101-021816.XhYlMx`，待重启验证）；捆绑 AIR runtime `libLLVM.dylib` 用 LLVM 21.1.8 重建并通过 `build/check_air_runtime.py`；`Library/GPUBundles/nvmtl/libvulkan_nouveau.dylib` 因本机无 Mesa 构建环境保留基础包二进制（上游 `nvk-predload-width.patch` 未编入该 dylib）；
 - 这台机器验证环境：MacPro7,1、i5-13600K、单个 1920×1080@60 显示器、macOS 26.7.3。
 
 > 这是个人实验性 fork，不是官方发布。安装前请保留可回滚的旧驱动包，并遵循上游的 OpenCore/1401 安装与恢复说明。
@@ -54,7 +55,7 @@
 
 | 分支 | 内容 |
 |---|---|
-| `main` | **已验证的 p4c lease-default 基准 + opt-in `-nvrmflip256` + always-on P2 surface guard**（原 `dev/bar1-v341-lease-default` `07a73e7` + `dev/bar1-v341-flip256` `78ff003` + P2 `fea9265`）：基于 v3.4.1 的 3C/3D + P4 surface lease，编译默认 `surface_lease=1` / `auto_release=1`，受默认 `75/60` 水位门控；在未放置的 256 MB BAR1 上，不传 `-nvrmflip256` 仍走 copy path，传入后 `NVRM auto-go` 启用 zero-copy flip；P2 `#815` surface range guard 始终启用 |
+| `main` | **已验证的 p4c lease-default 基准 + opt-in `-nvrmflip256` + always-on P2 surface guard + 上游 `9b26f25` 合并**（原 `dev/bar1-v341-lease-default` `07a73e7` + `dev/bar1-v341-flip256` `78ff003` + P2 `fea9265`；merge commit `901e881` = fork `b3c380c` + `upstream/main` `9b26f25`）：基于 v3.4.1 的 3C/3D + P4 surface lease，编译默认 `surface_lease=1` / `auto_release=1`，受默认 `75/60` 水位门控；在未放置的 256 MB BAR1 上，不传 `-nvrmflip256` 仍走 copy path，传入后 `NVRM auto-go` 启用 zero-copy flip；P2 `#815` surface range guard 始终启用；许可证自上游 `9b26f25` 起为 GPL-3.0-only |
 | `dev/bar1-v341-lease-default` | 已并入 `main`（`07a73e7`），保留为归档 |
 | `dev/bar1-v341-lease-safe` | 已装机验证的安全 lease 分支：v3.4.1 3C/3D + 安全 surface-VRAM lease + `IOAccelVidMemoryList` 生命周期修复（代码至 `0bc7b1c`） |
 | `dev/bar1-v341` | 早期 3C/3D 与 NVRM 诊断历史（早期 lease 已回退；不是安全 lease tip） |
@@ -125,7 +126,15 @@
   - NVRM `1792017c6afc239cb922e082d702493502436d8188586a9cf2ae11cbfdb0ac6d`（17,397,216 B，UUID `6CB0933C-D42B-3AF8-B61E-ED7A3DA4C428`）
   - USB 测试包 tarball：`/Volumes/1401/NullMothRollback/custom-builds/pkgroot-phase3c12-lease-default-flip256.tar.gz`（189,893,233 B，SHA256 `a412e60e0db8173ce2cb06aea603cbe8400f10c1fea6576c58124eed6956ba02`，164 entries，2 symlinks）
   - 回滚：从 ESP/OpenCore 移除 `-nvrmflip256` 后重启即回 copy path；完整恢复旧驱动用该包 `uninstall.sh /Library/NullMoth/backup-20261226-033858.BWW8qn` 或重装 `lease-default`。
-- **`lease-default-flip256-surface-guard`（当前实机安装包，`main` 含 `78ff003` + P2 `fea9265`）**：`build/pkgroot-phase3c12-lease-default-flip256-surface-guard`（从 `lease-default-flip256` 复制，仅替换/非 deep ad-hoc 重签 `NVMTLDriver.bundle`，NVRM/NVRMFB/NVAccel 与 `lease-default-flip256` 相同；92 文件校验通过，codesign 校验通过；VERSION `3.4.1`）。
+- **`upstream-9b26f25`（当前安装包，`main` @ `901e881` = fork + 上游 `9b26f25`；已安装，待重启验证）**：`build/pkgroot-upstream-9b26f25`（从 `lease-default-flip256-surface-guard` 复制后替换 NVRM/NVRMFB/NVAccel/NVRMAGDC/NVMTLDriver/libnvencvt/air-runtime `libLLVM`，插件 bundle deep ad-hoc 重签，许可证更新为 GPL-3.0-only；92 文件 `SHA256SUMS`/`sums_complete`/`check_package`/`check_kext_libraries`/runtime preflight/codesign 全通过；官方 3.4.1 Info.plist 保留；VERSION `3.4.1`）。
+  - NVRM `1792017c6afc239cb922e082d702493502436d8188586a9cf2ae11cbfdb0ac6d`（17,397,216 B，与旧包相同）；NVRMFB `301a74e09055c44e0f45d2f1ae0fb8714d2bf9d9c971aaba8d3fd2bef26a0537`（1,225,840 B，新）；NVAccel macOS 15/包根 Extensions `dc4ff36c2e0b1fcfe3d56decb0a3fe3627b7cb5c0e65659f941d485e319330d0`（351,232 B）与 macOS 26 `e948fbf094f12bb21cb8cc0e026a3b2bb740c560dff3500d7a3327ac76e6f5ed`（353,760 B）与旧包相同；NVRMAGDC `50cbf34d39d0ebbf7f297db8e08d886fda68782abf7ce898cfe62b6ac0decf3a`（55,736 B）
+  - 签名 NVMTLDriver `3d87e1cdd5e8ba37afdab71083842387d2e8b735a0ecfd8d0335ee5ef3fcb3a3`（2,462,752 B；未签 `9607c06acf2c8eb4e6c69234a616fc54cb6fd573f649e3f254a0b6d846f66fc4` 2,425,504 B，minos 15.0 / sdk 26.5，release 0 warnings）
+  - libnvencvt.dylib `d56bb2829525f294b348cef51e8df9c2208ee049be848e3c2ebbfaefa0253efa`（584,848 B，已签名）；air-runtime/libLLVM.dylib `c7b010378e6e4d23c928155a9f9ac937ac8668c254d05b5e2b19782935a009b0`（30,319,360 B，LLVM 21.1.8 重建，通过 `check_air_runtime.py`）；libnvmtl_translate.dylib `035b5296dd0000b2af3a020d95d4bfb952b4a2eb9ab3ba62719de47a524fd5bf`（15,615,392 B，源码未变随深签更新）
+  - **2027-01-01 02:18:58 CST 安装**（`INSTALL_RC=0`；备份 `/Library/NullMoth/backup-20270101-021816.XhYlMx`，Undo：`sudo ./uninstall.sh /Library/NullMoth/backup-20270101-021816.XhYlMx`）；安装后磁盘哈希与包一致，插件 deep codesign 通过，GPL 许可证已安装；**未改 EFI/OpenCore/boot-args/NVRAM，未自动重启；待重启验证（当前内核仍为旧 p2 包）**；保留 lease-default 默认值、`-nvrmflip256` 与 P2 guard
+  - 主机测试 **322 passed / 0 failed / 1 skipped / 9 not run (332)**；许可证测试 0 failed；U 盘 tar `/Volumes/1401/NullMothRollback/custom-builds/pkgroot-upstream-9b26f25.tar.gz`（158,027,688 B，SHA256 `7b6bb1ade6a8c194847b8c7442458500a0f071f31e8efea6fd0ec30bda27c87c`，164 entries / 2 symlinks / 无 AppleDouble），kit `NullMothRollback/upstream-9b26f25/`
+  - 回滚：新包 `uninstall.sh /Library/NullMoth/backup-20270101-021816.XhYlMx` 恢复旧 p2 包，或重装 `lease-default-flip256-surface-guard` / U 盘旧 tar（`740e5fc4…f055`）；详见 U 盘 `upstream-9b26f25/ROLLBACK.txt`
+  - 已知未重建：`Library/GPUBundles/nvmtl/libvulkan_nouveau.dylib` 保留基础包二进制 `aea0ff958931fc728b7282c9bc1400180787bfcea8c2c8717949bf2f3101c1c0`（19,381,648 B）；无 Mesa 构建环境，上游 `nvk-predload-width.patch` 未编入（不影响 Metal/插件主路径）
+- **`lease-default-flip256-surface-guard`（上一安装包 / 当前回滚目标，`main` 含 `78ff003` + P2 `fea9265`）**：`build/pkgroot-phase3c12-lease-default-flip256-surface-guard`（从 `lease-default-flip256` 复制，仅替换/非 deep ad-hoc 重签 `NVMTLDriver.bundle`，NVRM/NVRMFB/NVAccel 与 `lease-default-flip256` 相同；92 文件校验通过，codesign 校验通过；VERSION `3.4.1`）。
   - 签名 NVMTLDriver `6c9143150b2b8c486dca51892146163c54bb6ad37f48f3661992fbff624411e1`（2,458,368 B；与 2026-12-25 已验证的 P2 插件二进制相同；未签 `b7e8802b9d13b033f6e6dcd80a6ee083b6a108283b9f4652ca6d87bcc107b630`，2,421,144 B，minos 15.0）
   - 官方 Info.plist `a40b634f…f300a` 与 CodeResources `616b3fc6…20b` 保持不变；`NVRM` 仍为 `1792017c…`（保留 `-nvrmflip256`）与 lease-default 默认值
   - **2026-12-28 07:20:43 安装**（备份 `/Library/NullMoth/backup-20261228-072043.YxtcJF`，Undo：`sudo ./uninstall.sh /Library/NullMoth/backup-20261228-072043.YxtcJF`）；07:22:29 重启，07:23:20 `bootguard.log` good、无新 panic；加载插件 `6c914315…`，NVRM `1792017c…`（UUID `6CB0933C…`）、NVRMFB `7dcb0bb8…`、NVAccel `e948fbf0…` 不变；`nvrm-flip="on"`、`debug.nvaccel_iop_flip=1`、`debug.nvaccel_iop_flips=4636`（07:24）、`iop_fail`/`flip_refused`/`async_refused=0`；启动后暂无 `G13 surface` 拦截日志，Safari 实际使用仍待持续观察
@@ -142,7 +151,7 @@
 
 ### 已实机验证结果（RTX 2070 TU106，macOS 26.7.3）
 
-- 主机测试：已装安全分支 Python 3.12 为 `310 passed / 2 existing zstd dependency failures / 1 skip / 9 not run (322)`；当前 `main`（lease-default + opt-in `-nvrmflip256` + always-on P2 surface guard，Python 3.14.6，含 zstd path 修复）为 **`315 passed / 0 failed / 1 skip / 9 not run (325)`**；NVRM（含策略测试）、P2 guard、插件、NVRMFB、NVAccel（macOS 15/26）构建 0 warnings。
+- 主机测试：已装安全分支 Python 3.12 为 `310 passed / 2 existing zstd dependency failures / 1 skip / 9 not run (322)`；当前 `main` @ `901e881`（lease-default + opt-in `-nvrmflip256` + always-on P2 surface guard + 上游 `9b26f25` 合并，Python 3.14.6，含 zstd path 修复）为 **`322 passed / 0 failed / 1 skip / 9 not run (332)`**；NVRM（含策略测试）、P2 guard、插件、NVRMFB、NVAccel（macOS 15/26）构建 0 warnings。
 - **P4 硬件验证（p4c，插件 `d5f9357c…467b`）**
   - Lease-only（`high=1/low=0`、`surface_lease=1`、`auto_release=0`）：WindowServer `ok=1235`、`reimport=1106`、`skip=0`、`fail=0`、`reimport_fail=0`、`retire_leak=0`；OpenCode `39 ok/29 reimport`；Terminal `41 ok/18 reimport`；IINA `10 ok/3 reimport`（此前有活跃阶段）。无卡顿或显示异常。
   - Auto release（`auto_release=1`）：`passes=88`、`state=1`、`released=17` / `207,159,296 B`、`pagein=3` / `22,487,040 B`、`release_fail=0`、`pagein_fail=0`、`pressure=4`；CE page-in 恢复 surface 363（16,588,800 B，6311 µs）和 surface 420（2,949,120 B，1150/1163 µs）；后续自动释放（64 KiB、4.5 MiB、4 MiB）全部成功。无卡顿或显示异常。
@@ -163,6 +172,10 @@
   - 主机：`test_surface_range_guard.py`（真实 mmap/PROT_NONE guard 模型与负控）及 `test_surface_publication.py` 通过；全量 **315 passed / 0 failed / 1 skip / 9 not run (325)**；release 插件构建 0 warnings、minos 15.0，未签 `b7e8802b…b630`、签名后 `6c914315…11e1`（与历史 P2 插件字节相同）。
   - 历史实机验证（2026-12-25，`pkgroot-phase3c12-surface-guard`，插件 `6c914315…11e1`）：07:53:28 安装、08:10:19 boot good、无新 panic；Safari 使用无崩溃、无 G13 guard 触发、用户反馈没有问题。
   - **合并包实机验证（2026-12-28）**：`lease-default-flip256-surface-guard` 于 07:20:43 安装（备份 `/Library/NullMoth/backup-20261228-072043.YxtcJF`），07:22:29 重启，07:23:20 `bootguard.log` good、无新 panic；插件 `6c914315…`（CDHash `be028843…f2e`）、NVRM `1792017c…`（UUID `6CB0933C…`）、NVRMFB `7dcb0bb8…`、NVAccel `e948fbf0…` 核对一致；`nvrm-flip="on"`、`debug.nvaccel_iop_flip=1`、`debug.nvaccel_iop_flips=4636`（07:24）、`iop_fail`/`flip_refused`/`async_refused=0`；无 `G13 surface` 拦截日志，无新 panic；Safari 实际使用继续观察。
+- **上游 `9b26f25` 合并包验证（2027-01-01，已安装待重启验证）**：
+  - `main` @ `901e881`（merge commit，父 `b3c380c` + `upstream/main` `9b26f25`；`origin/main` 仍 `b3c380c`，本地领先 61 未 push）；主机测试 **`322 passed / 0 failed / 1 skip / 9 not run (332)`**（Python 3.14.6）；许可证测试 `tools/test_package_licenses.py` 0 failed；NVRM/NVRMFB/NVAccel（macOS 15/26）/NVRMAGDC/release 插件/`libnvencvt` 构建 0 warnings。
+  - 新包 `build/pkgroot-upstream-9b26f25`：92 文件校验（`SHA256SUMS`、`sums_complete`、`check_package`，AIR runtime 通过 `check_air_runtime.py`）、13 kext 依赖检查、runtime preflight 26.7.3 rc=0、插件 `codesign --verify --deep --strict` 全通过；关键哈希见上方 P4 驱动包。
+  - 2027-01-01 02:18:58 CST 安装（`INSTALL_RC=0`，备份 `/Library/NullMoth/backup-20270101-021816.XhYlMx`）；磁盘哈希已核对；未改 EFI/OpenCore/boot-args/NVRAM；**尚未重启验证**。U 盘 tar + kit 已同步（`upstream-9b26f25/`）；已知 NVK `libvulkan_nouveau.dylib` 未重建。
 - **P1/P3/P5 候选（2026-12-25，独立 `dev/*` 分支，不合并）**
   - P1 `dev/bar1-v341-ws-plugin`：08:24:14 安装，08:27:02 boot good，插件 `47d275be…3d62`；`NVMTL_WS_DEFER=1`（08:31:24 boot good）与 `NVMTL_WS_PRIVATE_NEW=read`（08:37:49 boot good）短测通过。
   - P3 `dev/bar1-v341-metal-perf`：08:46:33 安装，08:49:05 boot good，插件 `9d483acb…3ea27`；所有默认关闭开关验证：AIR hash reuse Geekbench Metal 中位 22,683 vs 基线 22,814（无收益/无回归），WindowServer image pool `ws` 桌面短测正常，nvconv diagnostic skip 安静时中位 22,682（无回归）。
@@ -223,7 +236,7 @@ build/accel_build_all.sh kexts/NVRM <out>
 
 ### 许可证与致谢
 
-本仓库是 [NullMoth Systems 驱动](https://github.com/nullmoth/nvidia-macos-driver) 的非官方 fork。上游代码与第三方组件保留各自上游许可证：upstream v3.4.1 文件使用 **PolyForm Noncommercial 1.0.0**；较新的 upstream `main` 自下一版起为 GPL-3.0-only；translator 为 LGPL-3.0-or-later，NVK/Mesa 改动为 MIT，其他组件保留各自 notices。详见上游 `LICENSE`、`NOTICE`、`licenses/`、`translator/`、`nvk/` 与 `vendor/`；本 fork 不会重新许可上游代码。
+本仓库是 [NullMoth Systems 驱动](https://github.com/nullmoth/nvidia-macos-driver) 的非官方 fork。上游代码与第三方组件保留各自上游许可证：当前 `main`（已合并 upstream `9b26f25`）及基于它构建的新包按上游提交 `9b26f25` 使用 **GPL-3.0-only**（from the next release；新包 `licenses/NullMoth-LICENSE-GPL-3.0.txt` 已随包安装并移除 PolyForm 文件）；历史 upstream v3.4.1 发布及旧 fork 包（含 p2 回滚包）仍保留其 **PolyForm Noncommercial 1.0.0** 文本；translator 为 LGPL-3.0-or-later，NVK/Mesa 改动为 MIT，其他组件保留各自 notices。详见上游 `LICENSE`、`NOTICE`、`licenses/`、`translator/`、`nvk/` 与 `vendor/`；本 fork 不会重新许可上游代码。
 
 本 fork 独立创作、非源自上游的材料（例如本 fork README 和独立文档说明）额外以 **MITNC-1.0**（`LICENSE-MITNC-1.0`，SPDX `LicenseRef-MITNC-1.0`）发布：MIT + NO CLAUDE License，MIT 风格许可但排除 Anthropic, PBC、其关联方及 Claude 品牌系统。**MITNC-1.0 是 source-available，不是 OSI 开源许可。** 它不替代或覆盖包含/源自上游代码的文件的上游许可；冲突时以上游条款为准。完整文本见 `LICENSE-MITNC-1.0`。
 
@@ -241,8 +254,10 @@ It records and validates 3C/3D VRAM/BAR1 work, safe surface-VRAM leasing and pre
 an **RTX 2070 (TU106, 8 GB, 256 MiB BAR1)** system running **macOS 26.7.3**.
 
 The current `main` is the hardware-validated **p4c lease-default** baseline plus the opt-in
-`-nvrmflip256` zero-copy flip gate merged from `dev/bar1-v341-flip256` (2026-12-26), plus the always-on
-P2 `#815` surface range guard merged on 2026-12-28 (`fea9265`):
+`-nvrmflip256` zero-copy flip gate merged from `dev/bar1-v341-flip256` (2026-12-26), the always-on
+P2 `#815` surface range guard merged on 2026-12-28 (`fea9265`), and `upstream/main` `9b26f25` merged on
+2027-01-01 by merge commit `901e881` (GPL-3.0-only license, AIR runtime export isolation, NVRMFB/NVMTL/NVENC
+upstream fixes; 60 upstream commits), keeping the fork's behavior:
 - compiled defaults `surface_lease=1` and `auto_release=1`, pressure-gated by default `high=75` / `low=60`
   watermarks (reclaim starts at/above the high watermark and stops at/below the low watermark);
 - every other experimental switch is default-off;
@@ -251,6 +266,11 @@ P2 `#815` surface range guard merged on 2026-12-28 (`fea9265`):
 - P2 surface range guard is always-on (no switch): plugin private-image upload/readback validates its mapped
   range before host-page import or CPU copy, and skips with a throttled `G13` log instead of faulting in a
   PROT_NONE guard region;
+- package `build/pkgroot-upstream-9b26f25` (from `901e881`) was installed on 2027-01-01 02:18:58 CST
+  (backup `/Library/NullMoth/backup-20270101-021816.XhYlMx`; reboot pending); its bundled AIR runtime
+  `libLLVM.dylib` was rebuilt with LLVM 21.1.8 and passes `build/check_air_runtime.py`;
+  `Library/GPUBundles/nvmtl/libvulkan_nouveau.dylib` keeps the base-package binary because no Mesa build
+  environment was available (upstream `nvk-predload-width.patch` is not compiled into that dylib);
 - validation machine: MacPro7,1, i5-13600K, single 1920×1080@60 display, macOS 26.7.3.
 
 > This is a personal experimental fork, not an official release. Keep a known-good driver backup, verify
@@ -448,7 +468,41 @@ P1/P3/P5 are standalone candidates, not merged with each other or with `main`; P
   - Rollback: remove `-nvrmflip256` from ESP/OpenCore and reboot for the copy path; to restore the old driver
     fully, run this package's `uninstall.sh /Library/NullMoth/backup-20261226-033858.BWW8qn` or reinstall
     `lease-default`.
-- **`lease-default-flip256-surface-guard` (current installed package, `main` including `78ff003` + P2 `fea9265`)**:
+- **`upstream-9b26f25` (current installed package, `main` @ `901e881` = fork + upstream `9b26f25`; installed, reboot pending)**:
+  `build/pkgroot-upstream-9b26f25` (copied from `lease-default-flip256-surface-guard`, then replaced
+  NVRM/NVRMFB/NVAccel/NVRMAGDC/NVMTLDriver/libnvencvt/air-runtime `libLLVM`, deep ad-hoc re-signed the plugin
+  bundle, updated licences to GPL-3.0-only; 92-file `SHA256SUMS`/`sums_complete`/`check_package`/
+  `check_kext_libraries`/runtime preflight/codesign all pass; official 3.4.1 Info.plist preserved; VERSION `3.4.1`).
+  - NVRM `1792017c6afc239cb922e082d702493502436d8188586a9cf2ae11cbfdb0ac6d` (17,397,216 B, identical to the
+    previous package); NVRMFB `301a74e09055c44e0f45d2f1ae0fb8714d2bf9d9c971aaba8d3fd2bef26a0537` (1,225,840 B,
+    new); NVAccel macOS 15 / package-root Extensions `dc4ff36c2e0b1fcfe3d56decb0a3fe3627b7cb5c0e65659f941d485e319330d0`
+    (351,232 B) and macOS 26 `e948fbf094f12bb21cb8cc0e026a3b2bb740c560dff3500d7a3327ac76e6f5ed` (353,760 B)
+    identical to the previous package; NVRMAGDC `50cbf34d39d0ebbf7f297db8e08d886fda68782abf7ce898cfe62b6ac0decf3a` (55,736 B)
+  - Signed NVMTLDriver `3d87e1cdd5e8ba37afdab71083842387d2e8b735a0ecfd8d0335ee5ef3fcb3a3` (2,462,752 B; unsigned
+    `9607c06acf2c8eb4e6c69234a616fc54cb6fd573f649e3f254a0b6d846f66fc4`, 2,425,504 B, minos 15.0 / sdk 26.5,
+    release, 0 warnings)
+  - libnvencvt.dylib `d56bb2829525f294b348cef51e8df9c2208ee049be848e3c2ebbfaefa0253efa` (584,848 B, signed);
+    air-runtime/libLLVM.dylib `c7b010378e6e4d23c928155a9f9ac937ac8668c254d05b5e2b19782935a009b0`
+    (30,319,360 B, rebuilt with LLVM 21.1.8, passes `check_air_runtime.py`); libnvmtl_translate.dylib
+    `035b5296dd0000b2af3a020d95d4bfb952b4a2eb9ab3ba62719de47a524fd5bf` (15,615,392 B, code unchanged, hash
+    updated by bundle deep signing)
+  - **Installed 2027-01-01 02:18:58 CST** (`INSTALL_RC=0`; backup `/Library/NullMoth/backup-20270101-021816.XhYlMx`;
+    undo `sudo ./uninstall.sh /Library/NullMoth/backup-20270101-021816.XhYlMx`); installed disk hashes match the
+    package, plugin deep codesign passes, GPL licences installed; **EFI/OpenCore, boot-args and NVRAM were not
+    changed; no automatic reboot; boot validation pending (the running kernel is still the old p2 package)**;
+    lease-default defaults, `-nvrmflip256` and P2 guard retained
+  - Host tests **322 passed / 0 failed / 1 skipped / 9 not run (332)**; licence test 0 failed; USB tarball
+    `/Volumes/1401/NullMothRollback/custom-builds/pkgroot-upstream-9b26f25.tar.gz` (158,027,688 B, SHA256
+    `7b6bb1ade6a8c194847b8c7442458500a0f071f31e8efea6fd0ec30bda27c87c`, 164 entries / 2 symlinks / no
+    AppleDouble), kit `NullMothRollback/upstream-9b26f25/`
+  - Rollback: this package's `uninstall.sh /Library/NullMoth/backup-20270101-021816.XhYlMx` restores the old p2
+    package, or reinstall `lease-default-flip256-surface-guard` / the USB old tarball (`740e5fc4…f055`); see
+    `upstream-9b26f25/ROLLBACK.txt` on the USB disk
+  - Known rebuild gap: `Library/GPUBundles/nvmtl/libvulkan_nouveau.dylib` keeps the base-package binary
+    `aea0ff958931fc728b7282c9bc1400180787bfcea8c2c8717949bf2f3101c1c0` (19,381,648 B) because no Mesa build
+    environment was available; upstream `nvk-predload-width.patch` is not compiled into it (does not affect
+    the Metal/plugin main path)
+- **`lease-default-flip256-surface-guard` (previous installed package / current rollback target, `main` including `78ff003` + P2 `fea9265`)**:
   `build/pkgroot-phase3c12-lease-default-flip256-surface-guard` (copied from `lease-default-flip256`, replacing
   and non-deep ad-hoc re-signing only `NVMTLDriver.bundle`; NVRM/NVRMFB/NVAccel match `lease-default-flip256`;
   92-file validation and codesign pass; VERSION `3.4.1`).
@@ -484,8 +538,9 @@ P1/P3/P5 are standalone candidates, not merged with each other or with `main`; P
 ### Validated results (RTX 2070 TU106, macOS 26.7.3)
 
 - Host suite: `310 passed / 2 existing zstd dependency failures / 1 skip / 9 not run (322)` on the installed
-  safe branch (Python 3.12). On current `main` (lease-default + opt-in `-nvrmflip256` + always-on P2 surface
-  guard) with Python 3.14.6 and the zstd-path fix: **`315 passed / 0 failed / 1 skip / 9 not run (325)`**;
+  safe branch (Python 3.12). On current `main` @ `901e881` (lease-default + opt-in `-nvrmflip256` + always-on
+  P2 surface guard + merged upstream `9b26f25`) with Python 3.14.6 and the zstd-path fix:
+  **`322 passed / 0 failed / 1 skip / 9 not run (332)`**;
   NVRM (including the policy test), P2 guard, plugin, NVRMFB and NVAccel (macOS 15/26) builds 0 warnings.
 - **P4 hardware validation (`p4c`, plugin `d5f9357c…467b`, default-off restored and rebooted clean)**:
   - Lease-only (`high=1/low=0`, `surface_lease=1`, `auto_release=0`): WindowServer `ok=1235`,
@@ -554,6 +609,17 @@ P1/P3/P5 are standalone candidates, not merged with each other or with `main`; P
     `6CB0933C…`), NVRMFB `7dcb0bb8…`, NVAccel `e948fbf0…`; `nvrm-flip="on"`, `debug.nvaccel_iop_flip=1`,
     `debug.nvaccel_iop_flips=4636` (07:24), `iop_fail`/`flip_refused`/`async_refused=0`; no `G13 surface`
     guard log, no new panic; ongoing Safari observation.
+- **Upstream `9b26f25` merge package validation (2027-01-01, installed, reboot pending)**:
+  - `main` @ `901e881` (merge commit, parent `b3c380c` + `upstream/main` `9b26f25`; `origin/main` still
+    `b3c380c`, 61 commits ahead locally, not pushed); host suite **`322 passed / 0 failed / 1 skip / 9 not run
+    (332)`** (Python 3.14.6); `tools/test_package_licenses.py` 0 failed; NVRM/NVRMFB/NVAccel (macOS 15/26)/
+    NVRMAGDC/release plugin/`libnvencvt` builds 0 warnings.
+  - Package `build/pkgroot-upstream-9b26f25`: 92-file validation (`SHA256SUMS`, `sums_complete`, `check_package`
+    including AIR runtime via `check_air_runtime.py`), 13-kext dependency check, runtime preflight 26.7.3
+    rc=0 and `codesign --verify --deep --strict` all pass; key hashes are in the P4 packages list above.
+  - Installed 2027-01-01 02:18:58 CST (`INSTALL_RC=0`, backup `/Library/NullMoth/backup-20270101-021816.XhYlMx`);
+    installed disk hashes verified; EFI/OpenCore, boot-args and NVRAM untouched; **boot validation pending**.
+    USB tarball and kit synced (`upstream-9b26f25/`); known NVK `libvulkan_nouveau.dylib` not rebuilt.
 - **P1/P3/P5 candidates (2026-12-25, standalone `dev/*` branches; not merged)**:
   - P1 `dev/bar1-v341-ws-plugin`: installed 08:24:14, boot good 08:27:02, plugin `47d275be…3d62`; `NVMTL_WS_DEFER=1` (boot 08:31:24) and `NVMTL_WS_PRIVATE_NEW=read` (boot 08:37:49) passed short tests.
   - P3 `dev/bar1-v341-metal-perf`: installed 08:46:33, boot good 08:49:05, plugin `9d483acb…3ea27`; all default-off switches validated: AIR hash reuse Geekbench Metal median 22,683 vs baseline 22,814 (no gain/no regression), WindowServer image pool `ws` short desktop test OK, nvconv diagnostic skip median 22,682 on quiet runs (no regression).
@@ -634,11 +700,14 @@ repository and must pass `SHA256SUMS` verification before installation.
 ### Licensing and credits
 
 This is an unofficial fork of [NullMoth Systems' driver](https://github.com/nullmoth/nvidia-macos-driver).
-Upstream code and third-party components remain under their respective upstream licenses: upstream v3.4.1
-files carry the **PolyForm Noncommercial 1.0.0** license; newer upstream `main` is GPL-3.0-only from the
-next release; translator is LGPL-3.0-or-later, NVK/Mesa changes are MIT, and other components keep their
-notices. See upstream `LICENSE`, `NOTICE`, `licenses/`, `translator/`, `nvk/` and `vendor/`; nothing in
-this fork relicenses upstream code.
+Upstream code and third-party components remain under their respective upstream licenses: current `main`
+(which merged upstream `9b26f25`) and the new package built from it use **GPL-3.0-only** as required by
+upstream `9b26f25` ("from the next release"; the package ships `licenses/NullMoth-LICENSE-GPL-3.0.txt`
+and removes the PolyForm file); historical upstream v3.4.1 releases and older fork packages (including
+the p2 rollback package) keep their **PolyForm Noncommercial 1.0.0** text; translator is
+LGPL-3.0-or-later, NVK/Mesa changes are MIT, and other components keep their notices. See upstream
+`LICENSE`, `NOTICE`, `licenses/`, `translator/`, `nvk/` and `vendor/`; nothing in this fork relicenses
+upstream code.
 
 Fork-specific original material that is not derived from upstream (for example this fork's README and
 standalone documentation notes) is additionally released under **MITNC-1.0** (`LICENSE-MITNC-1.0`, SPDX
