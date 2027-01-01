@@ -4,7 +4,7 @@
 
 **Base / 基线**: upstream [`nullmoth/nvidia-macos-driver`](https://github.com/nullmoth/nvidia-macos-driver) **v3.4.1**; merged `upstream/main` **`9b26f25`** (2027-01-01, GPL-3.0-only from the next release)
 
-**Current `main` / 当前主线**: p4c lease-default baseline (code `07a73e7`) + opt-in `-nvrmflip256` zero-copy flip for 256 MB BAR1 (code `78ff003`, merged 2026-12-26; default remains copy path without the boot-arg) + always-on P2 `#815` surface range guard (code `fea9265`, merged 2026-12-28) + merged `upstream/main` `9b26f25` (2027-01-01, merge commit `901e881`; GPL-3.0-only and upstream AIR/NVRMFB/NVMTL/NVENC fixes; current package `build/pkgroot-upstream-9b26f25` installed 2027-01-01, reboot verified 02:33:26 CST)
+**Current `main` / 当前主线**: p4c lease-default baseline (code `07a73e7`) + opt-in `-nvrmflip256` zero-copy flip for 256 MB BAR1 (code `78ff003`, merged 2026-12-26; default remains copy path without the boot-arg) + always-on P2 `#815` surface range guard (code `fea9265`, merged 2026-12-28) + merged `upstream/main` `9b26f25` (2027-01-01, merge commit `901e881`; GPL-3.0-only and upstream AIR/NVRMFB/NVMTL/NVENC fixes; current package `build/pkgroot-upstream-9b26f25` installed 2027-01-01, reboot verified 02:33:26 CST)；**2027-01-01 07:24 更新**：已并入批次 1 hotfix（#842/#850 revert）与批次 2 配置记录，见下方更新段落
 
 **Languages / 语言**: [中文](#zh) · [English](#en)
 
@@ -23,6 +23,7 @@
 - P2 surface range guard 默认开启（always-on，无开关）：插件的 private image upload/readback 在 host-page import 或 CPU copy 前校验映射范围，不可读写时跳过并记录 `G13` 日志，避免 Safari 在 Guard 区 SIGSEGV；
 - 基于 `901e881` 的新包 `build/pkgroot-upstream-9b26f25` 已于 2027-01-01 02:18:58 安装（备份 `/Library/NullMoth/backup-20270101-021816.XhYlMx`）；已于 02:32:35 重启、02:33:26 `bootguard.log` good、无新 `Kernel-*.panic`，已重启验证通过；捆绑 AIR runtime `libLLVM.dylib` 用 LLVM 21.1.8 重建并通过 `build/check_air_runtime.py`；`Library/GPUBundles/nvmtl/libvulkan_nouveau.dylib` 也已用 Mesa `90a959eb` + 3.1 补丁链重建（含 `nvk-predload-width.patch`，signed `54bc08b1…a80e1c`，20,053,040 B，0 warnings，Vulkan 冒烟测试通过：RTX 2070 NVK TU106-A），于 2027-01-01 03:43:00 更新安装（备份 `/Library/NullMoth/backup-20270101-034256.EVQdhP`）；
 - 这台机器验证环境：MacPro7,1、i5-13600K、单个 1920×1080@60 显示器、macOS 26.7.3。
+- **2027-01-01 07:24 更新（批次 1 hotfix + 批次 2 配置）**：批次 1 移植 NVK weak-bind 构建期清理、#739 WindowServer QoS、#848 memory index、#843 空 command buffer inline、#741 HEVC/H.264 parser 局部化、#806 H.264 own pool；其中 #842/#850 managed-buffer 全量写回导致 Geekbench 7.1.2 Metal 从 82,186 降到 26,853/18,909，已在 `fix/batch1-revert-managed-writeback`（@ `23a1690`）revert 两提交并合入 `main`。当前安装 `build/pkgroot-batch1-hotfix1-20270101`（`NVMTLDriver` `d776fb1a…0ebf2`、`libnvencvt` `7ceaa946…8d368b`、NVK `78ae2dc0…af557`；2027-01-01 06:09 重启，07:23 bootguard good），Geekbench 7.1.2 Metal 恢复 **81,800**（基线 82,186，−0.47%），无 panic/G13。批次 2 已在 `/Library/GPUBundles/nvmtl/nvrm610.conf` 用户块持久化 `NVMTL_NVENCVT=1`（Turing 仅硬件解码；IINA HEVC/VP9 无花屏卡顿）与 `NVMTL_SURF_IMPORT_CACHE=1`（桌面/日志正常）。实验分支 `exp/highdelay-nvk-perf` 从当前 `main` 创建，用于独立评估 HighDelay MIT NVK 性能补丁（zcull/gdq-ada/nir-nak-opt 等），不影响当前稳定系统。
 
 > 这是个人实验性 fork，不是官方发布。安装前请保留可回滚的旧驱动包，并遵循上游的 OpenCore/1401 安装与恢复说明。
 
@@ -275,6 +276,7 @@ upstream fixes; 60 upstream commits), keeping the fork's behavior:
   smoke test enumerates RTX 2070 NVK TU106-A), and installed at 03:43:00 CST with backup
   `/Library/NullMoth/backup-20270101-034256.EVQdhP`;
 - validation machine: MacPro7,1, i5-13600K, single 1920×1080@60 display, macOS 26.7.3.
+- **Update 2027-01-01 07:24 (batch 1 hotfix + batch 2):** batch 1 ported NVK weak flat-namespace bind cleanup, #739 WindowServer QoS, #848 memory index, #843 inline empty command buffers, #741 HEVC/H.264 local parser readers, and #806 H.264 own pool. #842/#850 managed-buffer writeback dropped Geekbench 7.1.2 Metal from 82,186 to 26,853 (18,909 CLI), so both commits were reverted in `fix/batch1-revert-managed-writeback` (@ `23a1690`) and merged into `main`. The installed package is `build/pkgroot-batch1-hotfix1-20270101` (`NVMTLDriver` `d776fb1a…0ebf2`, `libnvencvt` `7ceaa946…8d368b`, NVK `78ae2dc0…af557`; boot 06:09, bootguard 07:23 good), and Geekbench 7.1.2 Metal is back to **81,800** (baseline 82,186, -0.47%) with no panic/G13. Batch 2 persists `NVMTL_NVENCVT=1` (Turing hardware decode only; IINA HEVC/VP9 played cleanly) and `NVMTL_SURF_IMPORT_CACHE=1` in the `nvrm610.conf` user block. Experimental branch `exp/highdelay-nvk-perf` is cut from current `main` for isolated HighDelay MIT NVK performance patches (zcull/gdq-ada/nir-nak-opt etc.) without touching the stable system.
 
 > This is a personal experimental fork, not an official release. Keep a known-good driver backup, verify
 > package `SHA256SUMS` before installing, and follow the upstream OpenCore/1401 guidance.
