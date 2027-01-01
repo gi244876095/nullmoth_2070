@@ -21,7 +21,7 @@
 - 其余实验开关默认关闭；
 - `-nvrmflip256` 仅作为 opt-in：在未放置的 256 MB BAR1 上允许 `NVRM auto-go` 启用既有 NVAccel zero-copy flip 路径；仅在该机上通过 ESP boot-arg 启用，移除参数即回到 copy path；
 - P2 surface range guard 默认开启（always-on，无开关）：插件的 private image upload/readback 在 host-page import 或 CPU copy 前校验映射范围，不可读写时跳过并记录 `G13` 日志，避免 Safari 在 Guard 区 SIGSEGV；
-- 基于 `901e881` 的新包 `build/pkgroot-upstream-9b26f25` 已于 2027-01-01 02:18:58 安装（备份 `/Library/NullMoth/backup-20270101-021816.XhYlMx`）；已于 02:32:35 重启、02:33:26 `bootguard.log` good、无新 `Kernel-*.panic`，已重启验证通过；捆绑 AIR runtime `libLLVM.dylib` 用 LLVM 21.1.8 重建并通过 `build/check_air_runtime.py`；`Library/GPUBundles/nvmtl/libvulkan_nouveau.dylib` 因本机无 Mesa 构建环境保留基础包二进制（上游 `nvk-predload-width.patch` 未编入该 dylib）；
+- 基于 `901e881` 的新包 `build/pkgroot-upstream-9b26f25` 已于 2027-01-01 02:18:58 安装（备份 `/Library/NullMoth/backup-20270101-021816.XhYlMx`）；已于 02:32:35 重启、02:33:26 `bootguard.log` good、无新 `Kernel-*.panic`，已重启验证通过；捆绑 AIR runtime `libLLVM.dylib` 用 LLVM 21.1.8 重建并通过 `build/check_air_runtime.py`；`Library/GPUBundles/nvmtl/libvulkan_nouveau.dylib` 也已用 Mesa `90a959eb` + 3.1 补丁链重建（含 `nvk-predload-width.patch`，signed `54bc08b1…a80e1c`，20,053,040 B，0 warnings，Vulkan 冒烟测试通过：RTX 2070 NVK TU106-A），于 2027-01-01 03:43:00 更新安装（备份 `/Library/NullMoth/backup-20270101-034256.EVQdhP`）；
 - 这台机器验证环境：MacPro7,1、i5-13600K、单个 1920×1080@60 显示器、macOS 26.7.3。
 
 > 这是个人实验性 fork，不是官方发布。安装前请保留可回滚的旧驱动包，并遵循上游的 OpenCore/1401 安装与恢复说明。
@@ -126,14 +126,14 @@
   - NVRM `1792017c6afc239cb922e082d702493502436d8188586a9cf2ae11cbfdb0ac6d`（17,397,216 B，UUID `6CB0933C-D42B-3AF8-B61E-ED7A3DA4C428`）
   - USB 测试包 tarball：`/Volumes/1401/NullMothRollback/custom-builds/pkgroot-phase3c12-lease-default-flip256.tar.gz`（189,893,233 B，SHA256 `a412e60e0db8173ce2cb06aea603cbe8400f10c1fea6576c58124eed6956ba02`，164 entries，2 symlinks）
   - 回滚：从 ESP/OpenCore 移除 `-nvrmflip256` 后重启即回 copy path；完整恢复旧驱动用该包 `uninstall.sh /Library/NullMoth/backup-20261226-033858.BWW8qn` 或重装 `lease-default`。
-- **`upstream-9b26f25`（当前安装包，`main` @ `901e881` = fork + 上游 `9b26f25`；已安装并重启验证通过）**：`build/pkgroot-upstream-9b26f25`（从 `lease-default-flip256-surface-guard` 复制后替换 NVRM/NVRMFB/NVAccel/NVRMAGDC/NVMTLDriver/libnvencvt/air-runtime `libLLVM`，插件 bundle deep ad-hoc 重签，许可证更新为 GPL-3.0-only；92 文件 `SHA256SUMS`/`sums_complete`/`check_package`/`check_kext_libraries`/runtime preflight/codesign 全通过；官方 3.4.1 Info.plist 保留；VERSION `3.4.1`）。
+- **`upstream-9b26f25`（当前安装包，`main` @ `901e881` = fork + 上游 `9b26f25`；已安装并重启验证通过）**：`build/pkgroot-upstream-9b26f25`（从 `lease-default-flip256-surface-guard` 复制后替换 NVRM/NVRMFB/NVAccel/NVRMAGDC/NVMTLDriver/libnvencvt/air-runtime `libLLVM`/nvmtl/libvulkan_nouveau，插件 bundle deep ad-hoc 重签，许可证更新为 GPL-3.0-only；92 文件 `SHA256SUMS`/`sums_complete`/`check_package`/`check_kext_libraries`/runtime preflight/codesign 全通过；官方 3.4.1 Info.plist 保留；VERSION `3.4.1`）。
   - NVRM `1792017c6afc239cb922e082d702493502436d8188586a9cf2ae11cbfdb0ac6d`（17,397,216 B，与旧包相同）；NVRMFB `301a74e09055c44e0f45d2f1ae0fb8714d2bf9d9c971aaba8d3fd2bef26a0537`（1,225,840 B，新）；NVAccel macOS 15/包根 Extensions `dc4ff36c2e0b1fcfe3d56decb0a3fe3627b7cb5c0e65659f941d485e319330d0`（351,232 B）与 macOS 26 `e948fbf094f12bb21cb8cc0e026a3b2bb740c560dff3500d7a3327ac76e6f5ed`（353,760 B）与旧包相同；NVRMAGDC `50cbf34d39d0ebbf7f297db8e08d886fda68782abf7ce898cfe62b6ac0decf3a`（55,736 B）
   - 签名 NVMTLDriver `3d87e1cdd5e8ba37afdab71083842387d2e8b735a0ecfd8d0335ee5ef3fcb3a3`（2,462,752 B；未签 `9607c06acf2c8eb4e6c69234a616fc54cb6fd573f649e3f254a0b6d846f66fc4` 2,425,504 B，minos 15.0 / sdk 26.5，release 0 warnings）
   - libnvencvt.dylib `d56bb2829525f294b348cef51e8df9c2208ee049be848e3c2ebbfaefa0253efa`（584,848 B，已签名）；air-runtime/libLLVM.dylib `c7b010378e6e4d23c928155a9f9ac937ac8668c254d05b5e2b19782935a009b0`（30,319,360 B，LLVM 21.1.8 重建，通过 `check_air_runtime.py`）；libnvmtl_translate.dylib `035b5296dd0000b2af3a020d95d4bfb952b4a2eb9ab3ba62719de47a524fd5bf`（15,615,392 B，源码未变随深签更新）
-  - **2027-01-01 02:18:58 CST 安装**（`INSTALL_RC=0`；备份 `/Library/NullMoth/backup-20270101-021816.XhYlMx`，Undo：`sudo ./uninstall.sh /Library/NullMoth/backup-20270101-021816.XhYlMx`）；安装后磁盘哈希与包一致，插件 deep codesign 通过，GPL 许可证已安装；**未改 EFI/OpenCore/boot-args/NVRAM**；2027-01-01 02:32:35 重启、02:33:26 `bootguard.log` good、无新 `Kernel-*.panic`，新 NVRMFB UUID `8930DA4E…` 已加载，全部关键哈希一致；保留 lease-default 默认值、`-nvrmflip256` 与 P2 guard
-  - 主机测试 **322 passed / 0 failed / 1 skipped / 9 not run (332)**；许可证测试 0 failed；U 盘 tar `/Volumes/1401/NullMothRollback/custom-builds/pkgroot-upstream-9b26f25.tar.gz`（158,027,688 B，SHA256 `7b6bb1ade6a8c194847b8c7442458500a0f071f31e8efea6fd0ec30bda27c87c`，164 entries / 2 symlinks / 无 AppleDouble），kit `NullMothRollback/upstream-9b26f25/`
-  - 回滚：新包 `uninstall.sh /Library/NullMoth/backup-20270101-021816.XhYlMx` 恢复旧 p2 包，或重装 `lease-default-flip256-surface-guard` / U 盘旧 tar（`740e5fc4…f055`）；详见 U 盘 `upstream-9b26f25/ROLLBACK.txt`
-  - 已知未重建：`Library/GPUBundles/nvmtl/libvulkan_nouveau.dylib` 保留基础包二进制 `aea0ff958931fc728b7282c9bc1400180787bfcea8c2c8717949bf2f3101c1c0`（19,381,648 B）；无 Mesa 构建环境，上游 `nvk-predload-width.patch` 未编入（不影响 Metal/插件主路径）
+  - **2027-01-01 02:18:58 CST 首次安装**（`INSTALL_RC=0`；备份 `/Library/NullMoth/backup-20270101-021816.XhYlMx`，旧 p2 包）；**2027-01-01 03:43:00 CST NVK 重建补装**（`INSTALL_RC=0`；备份 `/Library/NullMoth/backup-20270101-034256.EVQdhP`，最新 Undo：`sudo ./uninstall.sh /Library/NullMoth/backup-20270101-034256.EVQdhP`）；安装后磁盘哈希与包一致（含 libvulkan_nouveau `54bc08b1…`），插件 deep codesign 与 NVK codesign 通过，GPL 许可证已安装；**未改 EFI/OpenCore/boot-args/NVRAM**；2027-01-01 02:32:35 重启、02:33:26 `bootguard.log` good、无新 `Kernel-*.panic`，新 NVRMFB UUID `8930DA4E…` 已加载，全部关键哈希一致；保留 lease-default 默认值、`-nvrmflip256` 与 P2 guard
+  - 主机测试 **322 passed / 0 failed / 1 skipped / 9 not run (332)**；许可证测试 0 failed；U 盘 tar `/Volumes/1401/NullMothRollback/custom-builds/pkgroot-upstream-9b26f25.tar.gz`（158,246,290 B，SHA256 `58315cd28b34867f4479d67ebcd9aa88a8f5e4951936e7a211854b96a35f54fb`，164 entries / 2 symlinks / 无 AppleDouble），kit `NullMothRollback/upstream-9b26f25/`
+  - 回滚：最新补装用 `sudo ./uninstall.sh /Library/NullMoth/backup-20270101-034256.EVQdhP` 恢复上一版（旧 NVK `aea0ff95…`）；完整回滚旧 p2 包用 `uninstall.sh /Library/NullMoth/backup-20270101-021816.XhYlMx` 或重装 `lease-default-flip256-surface-guard` / U 盘旧 tar（`740e5fc4…f055`）；详见 U 盘 `upstream-9b26f25/ROLLBACK.txt`
+  - `libvulkan_nouveau.dylib` 重建：`build/build_nvk.sh` release **3.1**（Mesa `90a959eb` = mesa-26.3.0-rc3，OGKM `610.57.04`，LLVM 22.1.8，SPIRV-LLVM-Translator 22.1.6，SPIRV-Tools PR #5534 本地构建，rustc 1.101.0；0 warnings；含 `nvk-predload-width.patch`）；未签 `3818a338d275c33e1c17936e4968a1e578daf97aad3e3b8f3b711f3b76debb9d`（19,879,432 B），签名后 `54bc08b1d6314282d16c5a4bbd90e4421b9d40530281a948551fa45f54a80e1c`（20,053,040 B）；依赖仅系统库（`/usr/lib/libz.1.dylib`，无 LC_RPATH）；Vulkan 冒烟测试枚举 RTX 2070 (NVK TU106-A) api 1.4.363
 - **`lease-default-flip256-surface-guard`（上一安装包 / 当前回滚目标，`main` 含 `78ff003` + P2 `fea9265`）**：`build/pkgroot-phase3c12-lease-default-flip256-surface-guard`（从 `lease-default-flip256` 复制，仅替换/非 deep ad-hoc 重签 `NVMTLDriver.bundle`，NVRM/NVRMFB/NVAccel 与 `lease-default-flip256` 相同；92 文件校验通过，codesign 校验通过；VERSION `3.4.1`）。
   - 签名 NVMTLDriver `6c9143150b2b8c486dca51892146163c54bb6ad37f48f3661992fbff624411e1`（2,458,368 B；与 2026-12-25 已验证的 P2 插件二进制相同；未签 `b7e8802b9d13b033f6e6dcd80a6ee083b6a108283b9f4652ca6d87bcc107b630`，2,421,144 B，minos 15.0）
   - 官方 Info.plist `a40b634f…f300a` 与 CodeResources `616b3fc6…20b` 保持不变；`NVRM` 仍为 `1792017c…`（保留 `-nvrmflip256`）与 lease-default 默认值
@@ -175,7 +175,7 @@
 - **上游 `9b26f25` 合并包验证（2027-01-01，已安装并重启验证通过）**：
   - `main` @ `901e881`（merge commit，父 `b3c380c` + `upstream/main` `9b26f25`；`origin/main` 仍 `b3c380c`，本地领先 61 未 push）；主机测试 **`322 passed / 0 failed / 1 skip / 9 not run (332)`**（Python 3.14.6）；许可证测试 `tools/test_package_licenses.py` 0 failed；NVRM/NVRMFB/NVAccel（macOS 15/26）/NVRMAGDC/release 插件/`libnvencvt` 构建 0 warnings。
   - 新包 `build/pkgroot-upstream-9b26f25`：92 文件校验（`SHA256SUMS`、`sums_complete`、`check_package`，AIR runtime 通过 `check_air_runtime.py`）、13 kext 依赖检查、runtime preflight 26.7.3 rc=0、插件 `codesign --verify --deep --strict` 全通过；关键哈希见上方 P4 驱动包。
-  - 2027-01-01 02:18:58 CST 安装（`INSTALL_RC=0`，备份 `/Library/NullMoth/backup-20270101-021816.XhYlMx`）；磁盘哈希已核对；未改 EFI/OpenCore/boot-args/NVRAM；**2027-01-01 02:32:35 重启、02:33:26 `bootguard.log` good、无新 panic，已重启验证通过**：新 NVRMFB `8930DA4E-2D8B-3EFA-A61A-2839F604EBCF` 加载，`debug.nvrmfb_vram_pressure_high_pct/low_pct=75/60`、`surface_lease/auto_release/iop_flip=1/1/1`、`nvrm-flip="on"`、`iop_flips` 持续增长且 `flip_refused=0`、present stats 60/s 0 skipped、无 `G13 surface` guard 日志。U 盘 tar + kit 已同步（`upstream-9b26f25/`）；已知 NVK `libvulkan_nouveau.dylib` 未重建。
+  - 2027-01-01 02:18:58 CST 安装（`INSTALL_RC=0`，备份 `/Library/NullMoth/backup-20270101-021816.XhYlMx`）；磁盘哈希已核对；未改 EFI/OpenCore/boot-args/NVRAM；**2027-01-01 02:32:35 重启、02:33:26 `bootguard.log` good、无新 panic，已重启验证通过**：新 NVRMFB `8930DA4E-2D8B-3EFA-A61A-2839F604EBCF` 加载，`debug.nvrmfb_vram_pressure_high_pct/low_pct=75/60`、`surface_lease/auto_release/iop_flip=1/1/1`、`nvrm-flip="on"`、`iop_flips` 持续增长且 `flip_refused=0`、present stats 60/s 0 skipped、无 `G13 surface` guard 日志。U 盘 tar + kit 已同步（`upstream-9b26f25/`）。**NVK 重建补装（2027-01-01 03:43:00 CST，`INSTALL_RC=0`，备份 `/Library/NullMoth/backup-20270101-034256.EVQdhP`）**：`libvulkan_nouveau.dylib` 更新为 signed `54bc08b1d6314282d16c5a4bbd90e4421b9d40530281a948551fa45f54a80e1c`（20,053,040 B），安装后与包一致、codesign 通过；Vulkan 冒烟测试通过（RTX 2070 NVK TU106-A，api 1.4.363）；`nvk-predload-width.patch` 已编入。
 - **P1/P3/P5 候选（2026-12-25，独立 `dev/*` 分支，不合并）**
   - P1 `dev/bar1-v341-ws-plugin`：08:24:14 安装，08:27:02 boot good，插件 `47d275be…3d62`；`NVMTL_WS_DEFER=1`（08:31:24 boot good）与 `NVMTL_WS_PRIVATE_NEW=read`（08:37:49 boot good）短测通过。
   - P3 `dev/bar1-v341-metal-perf`：08:46:33 安装，08:49:05 boot good，插件 `9d483acb…3ea27`；所有默认关闭开关验证：AIR hash reuse Geekbench Metal 中位 22,683 vs 基线 22,814（无收益/无回归），WindowServer image pool `ws` 桌面短测正常，nvconv diagnostic skip 安静时中位 22,682（无回归）。
@@ -270,8 +270,10 @@ upstream fixes; 60 upstream commits), keeping the fork's behavior:
   (backup `/Library/NullMoth/backup-20270101-021816.XhYlMx`) and passed reboot validation on 2027-01-01
   (boot 02:32:35, `bootguard.log` good 02:33:26, no new `Kernel-*.panic`); its bundled AIR runtime
   `libLLVM.dylib` was rebuilt with LLVM 21.1.8 and passes `build/check_air_runtime.py`;
-  `Library/GPUBundles/nvmtl/libvulkan_nouveau.dylib` keeps the base-package binary because no Mesa build
-  environment was available (upstream `nvk-predload-width.patch` is not compiled into that dylib);
+  `Library/GPUBundles/nvmtl/libvulkan_nouveau.dylib` was also rebuilt with Mesa `90a959eb` + the 3.1 patch
+  chain including `nvk-predload-width.patch` (signed `54bc08b1…a80e1c`, 20,053,040 B, 0 warnings; Vulkan
+  smoke test enumerates RTX 2070 NVK TU106-A), and installed at 03:43:00 CST with backup
+  `/Library/NullMoth/backup-20270101-034256.EVQdhP`;
 - validation machine: MacPro7,1, i5-13600K, single 1920×1080@60 display, macOS 26.7.3.
 
 > This is a personal experimental fork, not an official release. Keep a known-good driver backup, verify
@@ -471,7 +473,7 @@ P1/P3/P5 are standalone candidates, not merged with each other or with `main`; P
     `lease-default`.
 - **`upstream-9b26f25` (current installed package, `main` @ `901e881` = fork + upstream `9b26f25`; installed, reboot verified 02:33:26 CST)**:
   `build/pkgroot-upstream-9b26f25` (copied from `lease-default-flip256-surface-guard`, then replaced
-  NVRM/NVRMFB/NVAccel/NVRMAGDC/NVMTLDriver/libnvencvt/air-runtime `libLLVM`, deep ad-hoc re-signed the plugin
+  NVRM/NVRMFB/NVAccel/NVRMAGDC/NVMTLDriver/libnvencvt/air-runtime `libLLVM`/nvmtl/libvulkan_nouveau, deep ad-hoc re-signed the plugin
   bundle, updated licences to GPL-3.0-only; 92-file `SHA256SUMS`/`sums_complete`/`check_package`/
   `check_kext_libraries`/runtime preflight/codesign all pass; official 3.4.1 Info.plist preserved; VERSION `3.4.1`).
   - NVRM `1792017c6afc239cb922e082d702493502436d8188586a9cf2ae11cbfdb0ac6d` (17,397,216 B, identical to the
@@ -487,22 +489,27 @@ P1/P3/P5 are standalone candidates, not merged with each other or with `main`; P
     (30,319,360 B, rebuilt with LLVM 21.1.8, passes `check_air_runtime.py`); libnvmtl_translate.dylib
     `035b5296dd0000b2af3a020d95d4bfb952b4a2eb9ab3ba62719de47a524fd5bf` (15,615,392 B, code unchanged, hash
     updated by bundle deep signing)
-  - **Installed 2027-01-01 02:18:58 CST** (`INSTALL_RC=0`; backup `/Library/NullMoth/backup-20270101-021816.XhYlMx`;
-    undo `sudo ./uninstall.sh /Library/NullMoth/backup-20270101-021816.XhYlMx`); installed disk hashes match the
+  - **First installed 2027-01-01 02:18:58 CST** (`INSTALL_RC=0`; backup `/Library/NullMoth/backup-20270101-021816.XhYlMx`,
+    old p2 package); **NVK rebuild reinstall 2027-01-01 03:43:00 CST** (`INSTALL_RC=0`; backup
+    `/Library/NullMoth/backup-20270101-034256.EVQdhP`, latest undo
+    `sudo ./uninstall.sh /Library/NullMoth/backup-20270101-034256.EVQdhP`); installed disk hashes match the
     package, plugin deep codesign passes, GPL licences installed; **EFI/OpenCore, boot-args and NVRAM were not
     changed**; rebooted 2027-01-01 02:32:35, `bootguard.log` good 02:33:26, no new `Kernel-*.panic`, new NVRMFB
     UUID `8930DA4E…` loaded and all key hashes match; lease-default defaults, `-nvrmflip256` and P2 guard retained
   - Host tests **322 passed / 0 failed / 1 skipped / 9 not run (332)**; licence test 0 failed; USB tarball
-    `/Volumes/1401/NullMothRollback/custom-builds/pkgroot-upstream-9b26f25.tar.gz` (158,027,688 B, SHA256
-    `7b6bb1ade6a8c194847b8c7442458500a0f071f31e8efea6fd0ec30bda27c87c`, 164 entries / 2 symlinks / no
+    `/Volumes/1401/NullMothRollback/custom-builds/pkgroot-upstream-9b26f25.tar.gz` (158,246,290 B, SHA256
+    `58315cd28b34867f4479d67ebcd9aa88a8f5e4951936e7a211854b96a35f54fb`, 164 entries / 2 symlinks / no
     AppleDouble), kit `NullMothRollback/upstream-9b26f25/`
-  - Rollback: this package's `uninstall.sh /Library/NullMoth/backup-20270101-021816.XhYlMx` restores the old p2
-    package, or reinstall `lease-default-flip256-surface-guard` / the USB old tarball (`740e5fc4…f055`); see
-    `upstream-9b26f25/ROLLBACK.txt` on the USB disk
-  - Known rebuild gap: `Library/GPUBundles/nvmtl/libvulkan_nouveau.dylib` keeps the base-package binary
-    `aea0ff958931fc728b7282c9bc1400180787bfcea8c2c8717949bf2f3101c1c0` (19,381,648 B) because no Mesa build
-    environment was available; upstream `nvk-predload-width.patch` is not compiled into it (does not affect
-    the Metal/plugin main path)
+  - Rollback: the latest NVK reinstall is undone with `sudo ./uninstall.sh /Library/NullMoth/backup-20270101-034256.EVQdhP`
+    (restores the previous old-NVK package); full rollback to the old p2 package uses
+    `uninstall.sh /Library/NullMoth/backup-20270101-021816.XhYlMx` or reinstall `lease-default-flip256-surface-guard` /
+    the USB old tarball (`740e5fc4…f055`); see `upstream-9b26f25/ROLLBACK.txt` on the USB disk
+  - `libvulkan_nouveau.dylib` rebuilt: `build/build_nvk.sh` release 3.1 (Mesa `90a959eb`, OGKM `610.57.04`,
+    LLVM 22.1.8, SPIRV-LLVM-Translator 22.1.6, SPIRV-Tools PR #5534 local build, rustc 1.101.0; 0 warnings;
+    `nvk-predload-width.patch` applied); unsigned `3818a338d275c33e1c17936e4968a1e578daf97aad3e3b8f3b711f3b76debb9d`
+    (19,879,432 B); signed `54bc08b1d6314282d16c5a4bbd90e4421b9d40530281a948551fa45f54a80e1c` (20,053,040 B);
+    system-only dependencies (`/usr/lib/libz.1.dylib`, no LC_RPATH); Vulkan smoke test enumerated RTX 2070
+    (NVK TU106-A) api 1.4.363
 - **`lease-default-flip256-surface-guard` (previous installed package / current rollback target, `main` including `78ff003` + P2 `fea9265`)**:
   `build/pkgroot-phase3c12-lease-default-flip256-surface-guard` (copied from `lease-default-flip256`, replacing
   and non-deep ad-hoc re-signing only `NVMTLDriver.bundle`; NVRM/NVRMFB/NVAccel match `lease-default-flip256`;
@@ -624,7 +631,8 @@ P1/P3/P5 are standalone candidates, not merged with each other or with `main`; P
     `8930DA4E-2D8B-3EFA-A61A-2839F604EBCF`, `debug.nvrmfb_vram_pressure_high_pct/low_pct=75/60`,
     `surface_lease/auto_release/iop_flip=1/1/1`, `nvrm-flip="on"`, `iop_flips` growing with `flip_refused=0`,
     present stats 60/s 0 skipped, no `G13 surface` guard log). USB tarball and kit synced (`upstream-9b26f25/`);
-    known NVK `libvulkan_nouveau.dylib` not rebuilt.
+    `libvulkan_nouveau.dylib` rebuilt with release 3.1 and `nvk-predload-width.patch` (signed `54bc08b1…`;
+    Vulkan smoke test passed; installer re-run 03:43:00 CST, backup `/Library/NullMoth/backup-20270101-034256.EVQdhP`).
 - **P1/P3/P5 candidates (2026-12-25, standalone `dev/*` branches; not merged)**:
   - P1 `dev/bar1-v341-ws-plugin`: installed 08:24:14, boot good 08:27:02, plugin `47d275be…3d62`; `NVMTL_WS_DEFER=1` (boot 08:31:24) and `NVMTL_WS_PRIVATE_NEW=read` (boot 08:37:49) passed short tests.
   - P3 `dev/bar1-v341-metal-perf`: installed 08:46:33, boot good 08:49:05, plugin `9d483acb…3ea27`; all default-off switches validated: AIR hash reuse Geekbench Metal median 22,683 vs baseline 22,814 (no gain/no regression), WindowServer image pool `ws` short desktop test OK, nvconv diagnostic skip median 22,682 on quiet runs (no regression).
