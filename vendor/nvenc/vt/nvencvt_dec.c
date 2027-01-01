@@ -850,13 +850,17 @@ static OSStatus d_decodeFrame(VTVideoDecoderRef o, VTVideoDecoderFrame frame, CM
     }
     if (!res && r == 1) {
         s->tEngine += s->dec.engine_ms; double tp = nowms();
-        CVPixelBufferPoolRef pool = VTDecoderSessionGetPixelBufferPool(s->session); OSStatus cst = pool ? CVPixelBufferPoolCreatePixelBuffer(NULL, pool, &pb) : -1;
+        // Our own pool, made with the client's destination attributes, as the other decoders use (output_buffer). The
+        // session's pool lacks the client's IOSurface properties (mpv/IINA ask for OpenGL-compatible IOSurfaces), so
+        // VideoToolbox transfers every picture into a compatible buffer of its own (18-32 ms per 4K frame).
+        const OSStatus cst = output_buffer(s, (unsigned)s->dec.cur_w, (unsigned)s->dec.cur_h, &pb);
         if (!cst && pb && gDLog && s->frames == 0) {   // does the client consider our buffer compatible? (else VT transfers every frame)
             typedef Boolean (*CompatFn)(CVPixelBufferRef, CFDictionaryRef);
             CompatFn compat = (CompatFn)dlsym(RTLD_DEFAULT, "CVPixelBufferIsCompatibleWithAttributes");
             CFDictionaryRef dst = VTDecoderSessionGetDestinationPixelBufferAttributes(s->session);
             if (compat && dst) {
                 DLOG("our buffer compatible with the destination attributes: %d", (int)compat(pb, dst));
+                CVPixelBufferPoolRef pool = s->ownPool ? s->ownPool : VTDecoderSessionGetPixelBufferPool(s->session);
                 CFDictionaryRef pa = pool ? CVPixelBufferPoolGetPixelBufferAttributes(pool) : NULL;
                 CFStringRef ds = pa ? CFCopyDescription(pa) : NULL; char buf[1024] = "(none)";
                 if (ds) { CFStringGetCString(ds, buf, sizeof buf, kCFStringEncodingUTF8); CFRelease(ds); }
